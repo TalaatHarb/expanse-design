@@ -121,6 +121,16 @@ public final class WorkbenchController implements WorkbenchApi {
     }
 
     @Override
+    public List<SampleView> samples() {
+        return service.samples();
+    }
+
+    @Override
+    public Snapshot createFromSample(String sampleId) {
+        return service.createFromSample(sampleId);
+    }
+
+    @Override
     public Snapshot replaceDocument(UUID id, ReplaceDocument request) {
         return service.replaceDocument(id, request);
     }

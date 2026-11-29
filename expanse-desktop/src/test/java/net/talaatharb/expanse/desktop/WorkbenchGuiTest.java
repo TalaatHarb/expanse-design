@@ -234,7 +234,7 @@ class WorkbenchGuiTest extends FxRobot {
         settle();
         try (var files = Files.list(fab)) {
             assertThat(files.map(f -> f.getFileName().toString()))
-                    .hasSize(9).anyMatch(n -> n.endsWith(".drl")).anyMatch(n -> n.endsWith("-BOM.csv"));
+                    .hasSize(10).anyMatch(n -> n.endsWith(".drl")).anyMatch(n -> n.endsWith("-BOM.csv"));
         }
 
         Path spice = temp.resolve("board.cir");
@@ -255,6 +255,59 @@ class WorkbenchGuiTest extends FxRobot {
         assertThat(project().components()).extracting(ComponentView::reference).contains("R1", "R2", "V1");
         assertThat(project().nets()).anySatisfy(n -> assertThat(n.name()).isEqualTo("GND"));
         interact(() -> lookup(".tab-pane").queryAs(TabPane.class).getSelectionModel().select(0));
+    }
+
+    @Test
+    void sampleProjectLayersFlipAndSilkscreenText() throws Exception {
+        menuItem("New from sample...");
+        if (lookup(button("Don't save")).tryQuery().isPresent()) {
+            clickButton("Don't save");
+        }
+        settle();
+        WaitForAsyncUtils.waitFor(10, TimeUnit.SECONDS, () -> lookup(".dialog-pane .combo-box").tryQuery().isPresent());
+        interact(() -> lookup(".dialog-pane .combo-box").queryComboBox().getSelectionModel().select("BJT LED switch"));
+        clickButton("OK");
+        settle();
+        assertThat(project().name()).isEqualTo("BJT LED switch");
+        assertThat(project().board().texts()).isNotEmpty();
+        assertThat(project().board().traces()).isNotEmpty();
+
+        interact(() -> lookup(".tab-pane").queryAs(TabPane.class).getSelectionModel().select(2));
+        settle();
+        var top = project().board().traces().stream().filter(t -> t.layer().equals("top")).findFirst().orElseThrow();
+        String netName = project().nets().stream().filter(n -> n.id().equals(top.netId())).findFirst().orElseThrow()
+                .name();
+        interact(() -> {
+            lookup("#pcb-net").queryComboBox().getSelectionModel().select(netName);
+            lookup("#pcb-layer").queryComboBox().getSelectionModel().select("bottom");
+        });
+        clickOn("#pcb-move-net");
+        settle();
+        assertThat(project().board().traces()).filteredOn(t -> t.netId().equals(top.netId()))
+                .isNotEmpty().allSatisfy(t -> assertThat(t.layer()).isEqualTo("bottom"));
+
+        // Hidden silkscreen cannot be picked, so the click lands on free board and adds bottom-side text
+        clickOn("#pcb-show-top-silk");
+        clickOn("#pcb-show-bottom-silk");
+        assertThat(lookup("#pcb-show-top-silk").queryAs(javafx.scene.control.CheckBox.class).isSelected()).isFalse();
+        int texts = project().board().texts().size();
+        clickOn("#pcb-text-tool");
+        clickOn("#pcb-canvas");
+        answer("REV A");
+        assertThat(project().board().texts()).hasSize(texts + 1).anySatisfy(t -> {
+            assertThat(t.text()).isEqualTo("REV A");
+            assertThat(t.layer()).isEqualTo("bottom");
+            assertThat(t.strokes()).isNotEmpty();
+        });
+        push(KeyCode.SHORTCUT, KeyCode.Z);
+        settle();
+        assertThat(project().board().texts()).hasSize(texts);
+        clickOn("#pcb-show-top-silk");
+        clickOn("#pcb-show-bottom-silk");
+        interact(() -> {
+            lookup("#pcb-layer").queryComboBox().getSelectionModel().select("top");
+            lookup(".tab-pane").queryAs(TabPane.class).getSelectionModel().select(0);
+        });
     }
 
     // ---- Helpers ----

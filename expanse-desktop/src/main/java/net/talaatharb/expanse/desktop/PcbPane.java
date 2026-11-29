@@ -26,9 +26,10 @@ import javafx.scene.text.TextAlignment;
 import net.talaatharb.expanse.dto.ApiModels.*;
 
 /**
- * PCB layout: board outline, footprints, pads, traces, vias, copper zones, ratsnest and design-rule findings. Y points
- * up. Tools: route (pad to pad), via (click to drop a via on the chosen net) and zone (click the outline corners,
- * double-click or Enter to finish).
+ * PCB layout: board outline, footprints, pads, traces, vias, copper zones, silkscreen text, ratsnest and design-rule
+ * findings. Y points up. Tools: route (pad to pad), via (click to drop a via on the chosen net), zone (click the outline
+ * corners, double-click or Enter to finish) and text (click to place silkscreen text). Each layer can be shown or hidden;
+ * hidden layers are not drawn and cannot be picked, and the active copper layer is drawn on top.
  */
 final class PcbPane {
     private static final double GRID = 1.27;
@@ -64,13 +65,25 @@ final class PcbPane {
     private final ToggleButton viaTool = new ToggleButton("Via");
     private final ToggleButton zoneTool = new ToggleButton("Zone");
     private final List<PointView> zoneDraft = new java.util.ArrayList<>();
+    private final ToggleButton textTool = new ToggleButton("Text");
     private UUID selectedVia;
     private UUID selectedZone;
+    private UUID selectedText;
+    private TextView draggingText;
+    private final CheckBox showTopCopper = layerToggle("Top copper", "pcb-show-top");
+    private final CheckBox showBottomCopper = layerToggle("Bottom copper", "pcb-show-bottom");
+    private final CheckBox showTopSilk = layerToggle("Top silkscreen", "pcb-show-top-silk");
+    private final CheckBox showBottomSilk = layerToggle("Bottom silkscreen", "pcb-show-bottom-silk");
+    private final CheckBox showVias = layerToggle("Vias", "pcb-show-vias");
+    private final CheckBox showRatsnest = layerToggle("Ratsnest", "pcb-show-ratsnest");
 
     PcbPane(Workbench workbench) {
         this.workbench = workbench;
         layer.getItems().setAll("top", "bottom");
         layer.setValue("top");
+        layer.setId("pcb-layer");
+        layer.setTooltip(new Tooltip("Active layer: new traces, zones and text go here and it is drawn on top"));
+        layer.valueProperty().addListener(o -> redraw());
         width.setPrefColumnCount(4);
         var sync = new Button("Sync from schematic");
         sync.setTooltip(new Tooltip("Place every physical part that is not on the board yet"));
@@ -86,6 +99,14 @@ final class PcbPane {
         deleteAllTraces.setTooltip(new Tooltip("Remove every routed trace and via in one revision; placements and "
                 + "zones are kept"));
         deleteAllTraces.setOnAction(e -> deleteAllTraces());
+        var flip = new Button("Flip layer");
+        flip.setId("pcb-flip-layer");
+        flip.setTooltip(new Tooltip("Move the selected trace to the other copper layer (F)"));
+        flip.setOnAction(e -> flipSelectedTrace());
+        var moveNet = new Button("Move net to layer");
+        moveNet.setId("pcb-move-net");
+        moveNet.setTooltip(new Tooltip("Move every trace of the chosen net to the active layer"));
+        moveNet.setOnAction(e -> moveNetToLayer());
         var rotate = new Button("Rotate part");
         rotate.setOnAction(e -> rotateSelected());
         var fit = new Button("Fit");
@@ -105,6 +126,10 @@ final class PcbPane {
         routeTool.setToggleGroup(tools);
         viaTool.setToggleGroup(tools);
         zoneTool.setToggleGroup(tools);
+        textTool.setToggleGroup(tools);
+        textTool.setId("pcb-text-tool");
+        textTool.setTooltip(new Tooltip("Click to place silkscreen text on the active layer's side; double-click text "
+                + "to edit it"));
         routeTool.setSelected(true);
         routeTool.setTooltip(new Tooltip("Click a pad, then another pad on the same net"));
         viaTool.setTooltip(new Tooltip("Click to place a via on the chosen net"));
@@ -123,11 +148,12 @@ final class PcbPane {
         net.setPrefWidth(110);
         net.setTooltip(new Tooltip("Net for new vias and zones"));
         var toolbar = new javafx.scene.layout.FlowPane(6, 4, sync, autoroute, routeAll, board,
-                new Separator(Orientation.VERTICAL), routeTool, viaTool, zoneTool, new Label("Net"), net, pour,
-                new Separator(Orientation.VERTICAL), new Label("Layer"), layer, new Label("Width (mm)"), width,
-                deleteTrace, deleteAllTraces, rotate, fit);
+                new Separator(Orientation.VERTICAL), routeTool, viaTool, zoneTool, textTool, new Label("Net"), net,
+                pour, new Separator(Orientation.VERTICAL), new Label("Layer"), layer, new Label("Width (mm)"), width,
+                flip, moveNet, deleteTrace, deleteAllTraces, rotate, fit);
         toolbar.setPadding(new Insets(4));
 
+        canvas.setId("pcb-canvas");
         var holder = new Pane(canvas);
         holder.setMinSize(200, 200);
         canvas.widthProperty().bind(holder.widthProperty());
@@ -150,12 +176,14 @@ final class PcbPane {
             switch (e.getCode()) {
                 case DELETE, BACK_SPACE -> deleteSelectedTrace();
                 case R -> rotateSelected();
+                case F -> flipSelectedTrace();
                 case ENTER -> finishZone();
                 case ESCAPE -> {
                     routeStart = null;
                     selectedTrace = null;
                     selectedVia = null;
                     selectedZone = null;
+                    selectedText = null;
                     zoneDraft.clear();
                     redraw();
                 }
@@ -181,13 +209,40 @@ final class PcbPane {
             redraw();
         });
         summary.setWrapText(true);
-        var right = new VBox(6, new Label("Design rule check"), summary, findings);
+        var layers = new VBox(3, showTopCopper, showBottomCopper, showTopSilk, showBottomSilk, showVias, showRatsnest);
+        layers.setId("pcb-layers");
+        var right = new VBox(6, new Label("Layers"), layers, new Separator(), new Label("Design rule check"), summary,
+                findings);
         right.setPadding(new Insets(6));
         right.setPrefWidth(280);
         VBox.setVgrow(findings, javafx.scene.layout.Priority.ALWAYS);
         root.setTop(toolbar);
         root.setCenter(holder);
         root.setRight(right);
+    }
+
+    private CheckBox layerToggle(String text, String id) {
+        var box = new CheckBox(text);
+        box.setId(id);
+        box.setSelected(true);
+        box.selectedProperty().addListener(o -> {
+            routeStart = null;
+            redraw();
+        });
+        return box;
+    }
+
+    private boolean copperVisible(String side) {
+        return (side.equals("top") ? showTopCopper : showBottomCopper).isSelected();
+    }
+
+    private boolean silkVisible(String side) {
+        return (side.equals("top") ? showTopSilk : showBottomSilk).isSelected();
+    }
+
+    /** Copper sides in drawing order: the active layer last so it is on top. */
+    private List<String> drawOrder() {
+        return "bottom".equals(layer.getValue()) ? List.of("top", "bottom") : List.of("bottom", "top");
     }
 
     Node node() {
@@ -323,6 +378,9 @@ final class PcbPane {
         double px = mmX(x);
         double py = mmY(y);
         for (TraceView trace : project.board().traces()) {
+            if (!copperVisible(trace.layer())) {
+                continue;
+            }
             for (int i = 0; i + 1 < trace.points().size(); i++) {
                 var a = trace.points().get(i);
                 var b = trace.points().get(i + 1);
@@ -379,6 +437,15 @@ final class PcbPane {
             }
             return;
         }
+        if (textTool.isSelected()) {
+            TextView hit = textAt(e.getX(), e.getY());
+            if (hit != null) {
+                selectText(hit, e);
+            } else {
+                addText(snap(mmX(e.getX())), snap(mmY(e.getY())));
+            }
+            return;
+        }
         PadView pad = padAt(e.getX(), e.getY());
         if (pad != null) {
             if (routeStart == null) {
@@ -399,6 +466,12 @@ final class PcbPane {
             return;
         }
         routeStart = null;
+        TextView text = placementAt(e.getX(), e.getY()) == null ? textAt(e.getX(), e.getY()) : null;
+        if (text != null) {
+            selectText(text, e);
+            return;
+        }
+        selectedText = null;
         ViaView via = viaAt(e.getX(), e.getY());
         TraceView trace = via == null ? traceAt(e.getX(), e.getY()) : null;
         PlacementView placement = placementAt(e.getX(), e.getY());
@@ -434,6 +507,14 @@ final class PcbPane {
     }
 
     private void released(MouseEvent e) {
+        if (draggingText != null && moved) {
+            double x = snap(mmX(e.getX()) - dragDx);
+            double y = snap(mmY(e.getY()) - dragDy);
+            if (x != draggingText.xMm() || y != draggingText.yMm()) {
+                workbench.apply(List.of(new UpdateBoardTextOp(draggingText.id(), null, null, x, y, null, null)));
+            }
+        }
+        draggingText = null;
         if (dragging != null && moved) {
             double x = snap(mmX(e.getX()) - dragDx);
             double y = snap(mmY(e.getY()) - dragDy);
@@ -497,6 +578,10 @@ final class PcbPane {
             UUID zone = selectedZone;
             selectedZone = null;
             workbench.apply(List.of(new DeleteZoneOp(zone)));
+        } else if (selectedText != null) {
+            UUID text = selectedText;
+            selectedText = null;
+            workbench.apply(List.of(new DeleteBoardTextOp(text)));
         }
     }
 
@@ -541,8 +626,122 @@ final class PcbPane {
         }
     }
 
-    private ViaView viaAt(double x, double y) {
+    private void flipSelectedTrace() {
+        if (project == null || selectedTrace == null) {
+            workbench.status("Select a trace to move it to the other layer");
+            return;
+        }
+        project.board().traces().stream().filter(t -> t.id().equals(selectedTrace)).findFirst().ifPresent(t -> {
+            String other = t.layer().equals("top") ? "bottom" : "top";
+            workbench.apply(List.of(new SetTraceLayerOp(List.of(t.id()), null, other)));
+            workbench.status("Moved the trace to the " + other + " layer");
+        });
+    }
+
+    private void moveNetToLayer() {
+        if (project == null || !requireNet()) {
+            return;
+        }
+        String chosen = net.getValue();
+        String target = layer.getValue();
+        UUID netId = project.nets().stream().filter(n -> n.name().equals(chosen)).map(NetView::id).findFirst()
+                .orElse(null);
+        if (project.board().traces().stream().noneMatch(t -> t.netId().equals(netId))) {
+            workbench.status("Net " + chosen + " has no traces");
+            return;
+        }
+        workbench.apply(List.of(new SetTraceLayerOp(null, chosen, target)));
+        workbench.status("Moved the traces of " + chosen + " to the " + target + " layer");
+    }
+
+    private void selectText(TextView text, MouseEvent e) {
+        selectedText = text.id();
+        selectedTrace = null;
+        selectedVia = null;
+        selectedZone = null;
+        if (e.getClickCount() >= 2) {
+            editText(text);
+        } else {
+            draggingText = text;
+            dragDx = mmX(e.getX()) - text.xMm();
+            dragDy = mmY(e.getY()) - text.yMm();
+        }
+        redraw();
+    }
+
+    private void addText(double x, double y) {
+        var dialog = new TextInputDialog();
+        dialog.setTitle("Silkscreen text");
+        dialog.setHeaderText("Text for the " + layer.getValue() + " silkscreen (printable ASCII, up to 100 characters)");
+        dialog.initOwner(canvas.getScene().getWindow());
+        dialog.showAndWait().map(String::strip).filter(t -> !t.isEmpty()).ifPresent(t ->
+                workbench.apply(List.of(new AddBoardTextOp(t, layer.getValue(), x, y, null, null))));
+    }
+
+    private void editText(TextView text) {
+        draggingText = null;
+        var value = new TextField(text.text());
+        var side = new ComboBox<String>();
+        side.getItems().setAll("top", "bottom");
+        side.setValue(text.layer());
+        var height = new TextField(String.valueOf(text.heightMm()));
+        var rotation = new ComboBox<Integer>();
+        rotation.getItems().setAll(0, 90, 180, 270);
+        rotation.setValue(text.rotation());
+        var grid = new GridPane();
+        grid.setHgap(6);
+        grid.setVgap(6);
+        grid.addRow(0, new Label("Text"), value);
+        grid.addRow(1, new Label("Side"), side);
+        grid.addRow(2, new Label("Height (mm)"), height);
+        grid.addRow(3, new Label("Rotation"), rotation);
+        var dialog = new Dialog<ButtonType>();
+        dialog.setTitle("Edit silkscreen text");
+        dialog.initOwner(canvas.getScene().getWindow());
+        dialog.getDialogPane().setContent(grid);
+        dialog.getDialogPane().getButtonTypes().setAll(ButtonType.OK, ButtonType.CANCEL);
+        dialog.showAndWait().filter(b -> b == ButtonType.OK).ifPresent(b -> {
+            try {
+                workbench.apply(List.of(new UpdateBoardTextOp(text.id(), value.getText().strip(), side.getValue(),
+                        null, null, Double.parseDouble(height.getText().strip()), rotation.getValue())));
+            } catch (NumberFormatException ex) {
+                workbench.error("Text height must be a number of millimetres.");
+            }
+        });
+    }
+
+    private TextView textAt(double x, double y) {
         if (project == null) {
+            return null;
+        }
+        double px = mmX(x);
+        double py = mmY(y);
+        for (TextView text : project.board().texts().reversed()) {
+            if (!silkVisible(text.layer())) {
+                continue;
+            }
+            double minX = Double.MAX_VALUE;
+            double minY = Double.MAX_VALUE;
+            double maxX = -Double.MAX_VALUE;
+            double maxY = -Double.MAX_VALUE;
+            for (var stroke : text.strokes()) {
+                for (var point : stroke) {
+                    minX = Math.min(minX, point.xMm());
+                    minY = Math.min(minY, point.yMm());
+                    maxX = Math.max(maxX, point.xMm());
+                    maxY = Math.max(maxY, point.yMm());
+                }
+            }
+            double pad = text.strokeWidthMm() + 2 / scale;
+            if (px >= minX - pad && px <= maxX + pad && py >= minY - pad && py <= maxY + pad) {
+                return text;
+            }
+        }
+        return null;
+    }
+
+    private ViaView viaAt(double x, double y) {
+        if (project == null || !showVias.isSelected()) {
             return null;
         }
         return project.board().vias().stream().filter(v -> Math.hypot(mmX(x) - v.xMm(), mmY(y) - v.yMm())
@@ -557,6 +756,9 @@ final class PcbPane {
         double py = mmY(y);
         var zones = project.board().zones();
         for (int z = zones.size() - 1; z >= 0; z--) {
+            if (!copperVisible(zones.get(z).layer())) {
+                continue;
+            }
             var outline = zones.get(z).outline();
             boolean inside = false;
             for (int i = 0, j = outline.size() - 1; i < outline.size(); j = i++) {
@@ -654,6 +856,33 @@ final class PcbPane {
         }
     }
 
+    private void drawTexts(GraphicsContext g, BoardView board, String side) {
+        g.setLineCap(StrokeLineCap.ROUND);
+        for (TextView text : board.texts()) {
+            if (!text.layer().equals(side)) {
+                continue;
+            }
+            double dx = 0;
+            double dy = 0;
+            if (draggingText != null && moved && draggingText.id().equals(text.id())) {
+                dx = snap(mmX(mouseX) - dragDx) - text.xMm();
+                dy = snap(mmY(mouseY) - dragDy) - text.yMm();
+            }
+            boolean isSelected = text.id().equals(selectedText) || highlighted.contains(text.id());
+            g.setStroke(isSelected ? Color.web("#4fc3f7") : side.equals("top") ? Color.web("#f5f5f5")
+                    : Color.web("#b39ddb"));
+            g.setLineWidth(Math.max(1, text.strokeWidthMm() * scale));
+            for (var stroke : text.strokes()) {
+                for (int i = 0; i + 1 < stroke.size(); i++) {
+                    var a = stroke.get(i);
+                    var b = stroke.get(i + 1);
+                    g.strokeLine(sx(a.xMm() + dx), sy(a.yMm() + dy), sx(b.xMm() + dx), sy(b.yMm() + dy));
+                }
+            }
+        }
+        g.setLineCap(StrokeLineCap.SQUARE);
+    }
+
     void redraw() {
         GraphicsContext g = canvas.getGraphicsContext2D();
         g.setFill(Color.web("#1e2124"));
@@ -669,7 +898,14 @@ final class PcbPane {
         g.setStroke(Color.web("#e0c341"));
         g.setLineWidth(1.5);
         g.strokeRect(sx(0), sy(board.heightMm()), board.widthMm() * scale, board.heightMm() * scale);
-        for (String side : List.of("bottom", "top")) {
+        boolean bottomSilk = silkVisible("bottom");
+        if (bottomSilk) {
+            drawTexts(g, board, "bottom");
+        }
+        for (String side : drawOrder()) {
+            if (!copperVisible(side)) {
+                continue;
+            }
             Color copper = side.equals("top") ? Color.web("#d64541") : Color.web("#3b78e7");
             for (ZoneView zone : board.zones()) {
                 if (!zone.layer().equals(side)) {
@@ -688,7 +924,10 @@ final class PcbPane {
             }
         }
         g.setLineCap(StrokeLineCap.ROUND);
-        for (String side : List.of("bottom", "top")) {
+        for (String side : drawOrder()) {
+            if (!copperVisible(side)) {
+                continue;
+            }
             for (TraceView trace : board.traces()) {
                 if (!trace.layer().equals(side)) {
                     continue;
@@ -720,8 +959,10 @@ final class PcbPane {
             g.setStroke(isSelected ? Color.web("#4fc3f7") : Color.web("#c0c0c0"));
             g.setLineWidth(isSelected ? 2 : 1);
             g.strokeRect(sx(x - half[0]), sy(y + half[1]), half[0] * 2 * scale, half[1] * 2 * scale);
-            g.setFill(Color.web("#eeeeee"));
-            g.fillText(p.reference(), sx(x), sy(y + half[1]) - 2);
+            if (showTopSilk.isSelected()) {
+                g.setFill(Color.web("#eeeeee"));
+                g.fillText(p.reference(), sx(x), sy(y + half[1]) - 2);
+            }
         }
         for (PadView pad : board.pads()) {
             double x = pad.xMm();
@@ -740,7 +981,7 @@ final class PcbPane {
                 g.fillOval(sx(x) - r, sy(y) - r, 2 * r, 2 * r);
             }
         }
-        for (ViaView via : board.vias()) {
+        for (ViaView via : showVias.isSelected() ? board.vias() : List.<ViaView>of()) {
             double r = via.diameterMm() / 2 * scale;
             double hole = via.drillMm() / 2 * scale;
             boolean isSelected = via.id().equals(selectedVia) || highlighted.contains(via.id());
@@ -748,6 +989,9 @@ final class PcbPane {
             g.fillOval(sx(via.xMm()) - r, sy(via.yMm()) - r, 2 * r, 2 * r);
             g.setFill(Color.web("#1e2124"));
             g.fillOval(sx(via.xMm()) - hole, sy(via.yMm()) - hole, 2 * hole, 2 * hole);
+        }
+        if (showTopSilk.isSelected()) {
+            drawTexts(g, board, "top");
         }
         if (!zoneDraft.isEmpty()) {
             var draft = new java.util.ArrayList<>(zoneDraft);
@@ -758,7 +1002,7 @@ final class PcbPane {
             polygon(g, draft, true);
             g.setLineDashes();
         }
-        if (analysis != null && analysis.revision() == project.revision()) {
+        if (showRatsnest.isSelected() && analysis != null && analysis.revision() == project.revision()) {
             g.setStroke(Color.web("#fff59d"));
             g.setLineWidth(1);
             g.setLineDashes(4, 4);
@@ -778,7 +1022,7 @@ final class PcbPane {
         g.setTextBaseline(VPos.BASELINE);
         g.setFill(Color.LIGHTGRAY);
         g.fillText(String.format(java.util.Locale.ROOT, "Board %.1f \u00d7 %.1f mm \u2022 click pad\u2192pad to route "
-                        + "\u2022 drag parts \u2022 R rotate \u2022 Del deletes the selected trace, via or zone",
+                        + "\u2022 drag parts \u2022 R rotate \u2022 F flips a trace \u2022 Del deletes the selected item",
                 board.widthMm(),
                 board.heightMm()), 10, canvas.getHeight() - 10);
     }

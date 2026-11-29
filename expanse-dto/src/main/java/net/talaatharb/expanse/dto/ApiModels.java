@@ -95,7 +95,19 @@ public final class ApiModels {
 
     public record BoardView(double widthMm, double heightMm, double thicknessMm, double clearanceMm,
                             List<PlacementView> placements, List<TraceView> traces, List<PadView> pads,
-                            List<ViaView> vias, List<ZoneView> zones) {
+                            List<ViaView> vias, List<ZoneView> zones, List<TextView> texts) {
+    }
+
+    /**
+     * Silkscreen text; {@code layer} is the silkscreen side. {@code strokes} are the plotted polylines in board
+     * millimetres (already rotated and, for the bottom side, mirrored) drawn with a pen of {@code strokeWidthMm}.
+     */
+    public record TextView(UUID id, String text, String layer, double xMm, double yMm, double heightMm, int rotation,
+                           double strokeWidthMm, List<List<PointView>> strokes) {
+    }
+
+    /** A built-in example project that can be copied into a new project. */
+    public record SampleView(String id, String name, String description) {
     }
 
     public record Snapshot(UUID id, String name, long revision, List<SheetView> sheets,
@@ -183,12 +195,16 @@ public final class ApiModels {
             @JsonSubTypes.Type(value = DeleteViaOp.class, name = "delete_via"),
             @JsonSubTypes.Type(value = AddZoneOp.class, name = "add_zone"),
             @JsonSubTypes.Type(value = DeleteZoneOp.class, name = "delete_zone"),
-            @JsonSubTypes.Type(value = AutorouteOp.class, name = "autoroute")})
+            @JsonSubTypes.Type(value = AutorouteOp.class, name = "autoroute"),
+            @JsonSubTypes.Type(value = SetTraceLayerOp.class, name = "set_trace_layer"),
+            @JsonSubTypes.Type(value = AddBoardTextOp.class, name = "add_board_text"),
+            @JsonSubTypes.Type(value = UpdateBoardTextOp.class, name = "update_board_text"),
+            @JsonSubTypes.Type(value = DeleteBoardTextOp.class, name = "delete_board_text")})
     public sealed interface Operation permits PlaceOp, MoveOp, SetPropertiesOp, SetReferenceOp, DeleteComponentOp,
             ConnectOp, DisconnectOp, RenameNetOp, RenameProjectOp, SyncBoardOp, PlaceFootprintOp,
             UnplaceFootprintOp, SetBoardOp, RouteOp, AddTraceOp, DeleteTraceOp, DrawWireOp, DeleteWireOp,
             PlaceNetLabelOp, DeleteNetLabelOp, DefinePartOp, DeletePartOp, AddViaOp, DeleteViaOp, AddZoneOp,
-            DeleteZoneOp, AutorouteOp {
+            DeleteZoneOp, AutorouteOp, SetTraceLayerOp, AddBoardTextOp, UpdateBoardTextOp, DeleteBoardTextOp {
         /** True when the operation removes user data and may need explicit approval. */
         default boolean destructive() {
             return false;
@@ -356,6 +372,34 @@ public final class ApiModels {
      */
     public record AutorouteOp(@Size(max = 1000) List<@NotBlank String> nets, Double widthMm, Double viaDiameterMm,
                               Double viaDrillMm) implements Operation {
+    }
+
+    /**
+     * Moves traces to the {@code top} or {@code bottom} copper layer: either the listed {@code traces} (IDs) or every
+     * trace of {@code net}. Existing vias are kept; check the design rules for connections that now need a via.
+     */
+    public record SetTraceLayerOp(@Size(max = 10_000) List<@NotNull UUID> traces, String net, @NotBlank String layer)
+            implements Operation {
+    }
+
+    /**
+     * Silkscreen text centred on ({@code xMm}, {@code yMm}); layer (silkscreen side) defaults to top, height to
+     * 1.5 mm and rotation to 0. Printable ASCII, up to 100 characters; bottom-side text is mirrored.
+     */
+    public record AddBoardTextOp(@NotBlank @Size(max = 100) String text, String layer, double xMm, double yMm,
+                                 Double heightMm, Integer rotation) implements Operation {
+    }
+
+    /** Changes the given fields of a board text; null fields are kept. */
+    public record UpdateBoardTextOp(@NotNull UUID textId, @Size(max = 100) String text, String layer, Double xMm,
+                                    Double yMm, Double heightMm, Integer rotation) implements Operation {
+    }
+
+    public record DeleteBoardTextOp(@NotNull UUID textId) implements Operation {
+        @Override
+        public boolean destructive() {
+            return true;
+        }
     }
 
     public record ChangeSet(@PositiveOrZero long expectedRevision,

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import net.talaatharb.expanse.domain.Design;
 import net.talaatharb.expanse.domain.Design.Point;
 import net.talaatharb.expanse.domain.Design.Project;
 import net.talaatharb.expanse.domain.Design.Via;
@@ -157,8 +158,8 @@ class CopperTest {
         var files = new FabricationExporter().export(project);
         assertThat(files).extracting(FabricationExporter.FabricationFile::name).containsExactly(
                 "Copper_Demo-F_Cu.gbr", "Copper_Demo-B_Cu.gbr", "Copper_Demo-F_Mask.gbr", "Copper_Demo-B_Mask.gbr",
-                "Copper_Demo-F_SilkS.gbr", "Copper_Demo-Edge_Cuts.gbr", "Copper_Demo.drl", "Copper_Demo-BOM.csv",
-                "Copper_Demo-positions.csv");
+                "Copper_Demo-F_SilkS.gbr", "Copper_Demo-B_SilkS.gbr", "Copper_Demo-Edge_Cuts.gbr",
+                "Copper_Demo.drl", "Copper_Demo-BOM.csv", "Copper_Demo-positions.csv");
         Map<String, String> byName = new java.util.HashMap<>();
         files.forEach(f -> byName.put(f.name(), f.content()));
 
@@ -182,6 +183,66 @@ class CopperTest {
                 "3,1,R2,10k,Resistor,R_Axial_P10.16mm");
         assertThat(byName.get("Copper_Demo-positions.csv").lines()).hasSize(4)
                 .first().isEqualTo("Designator,Value,Package,PosX,PosY,Rotation,Side");
+    }
+
+    @Test
+    void tracesMoveBetweenLayersAndSilkscreenTextIsEditedPlottedAndChecked() {
+        place("R1", "builtin.resistor");
+        place("R2", "builtin.resistor");
+        connect("A", "R1.1", "R2.1");
+        project = board.syncFromSchematic(project);
+        UUID trace = UUID.randomUUID();
+        project = board.route(project, trace, pin("R1", "1"), pin("R2", "1"), "top", 0.4);
+
+        project = board.setTraceLayer(project, Set.of(trace), "bottom");
+        assertThat(project.board().traces()).singleElement().satisfies(t -> assertThat(t.layer()).isEqualTo("bottom"));
+        assertThatThrownBy(() -> board.setTraceLayer(project, Set.of(UUID.randomUUID()), "top"))
+                .isInstanceOfSatisfying(DesignException.class, e -> assertThat(e.code()).isEqualTo("TRACE_NOT_FOUND"));
+
+        UUID top = UUID.randomUUID();
+        UUID bottom = UUID.randomUUID();
+        project = board.addText(project, new Design.BoardText(top, "Rev a", "top", 40, 50, 2, 0));
+        project = board.addText(project, new Design.BoardText(bottom, "BACK", "bottom", 40, 10, 1.5, 0));
+        assertThat(codes()).doesNotContain("PCB_SILK_OUTSIDE_BOARD");
+        project = board.updateText(project, new Design.BoardText(top, "Rev a", "top", 79, 50, 2, 90));
+        assertThat(codes()).doesNotContain("PCB_SILK_OUTSIDE_BOARD");
+        project = board.updateText(project, new Design.BoardText(top, "Rev a", "top", 79, 50, 2, 0));
+        assertThat(codes()).contains("PCB_SILK_OUTSIDE_BOARD");
+
+        var files = new FabricationExporter().export(project);
+        String front = files.stream().filter(f -> f.name().endsWith("-F_SilkS.gbr")).findFirst().orElseThrow()
+                .content();
+        String back = files.stream().filter(f -> f.name().endsWith("-B_SilkS.gbr")).findFirst().orElseThrow()
+                .content();
+        assertThat(front).contains("%TF.FileFunction,Legend,Top*%", "C,0.120000*%", "C,0.240000*%");
+        assertThat(back).contains("%TF.FileFunction,Legend,Bot*%", "%ADD10C,0.180000*%").contains("D01*");
+
+        project = board.deleteText(project, bottom);
+        assertThat(project.board().texts()).extracting(Design.BoardText::id).containsExactly(top);
+        assertThatThrownBy(() -> board.deleteText(project, bottom))
+                .isInstanceOfSatisfying(DesignException.class, e -> assertThat(e.code()).isEqualTo("TEXT_NOT_FOUND"));
+    }
+
+    @Test
+    void strokeFontCentresRotatesAndMirrorsEveryPrintableCharacter() {
+        StringBuilder all = new StringBuilder();
+        for (char c = 32; c < 127; c++) {
+            all.append(c);
+        }
+        var strokes = StrokeFont.strokes(all.toString(), 0, 0, 6, 0, false);
+        assertThat(strokes).isNotEmpty().allSatisfy(s -> assertThat(s).hasSizeGreaterThanOrEqualTo(2));
+
+        var plain = StrokeFont.strokes("L", 10, 20, 6, 0, false);
+        assertThat(plain.getFirst()).containsExactly(new Point(8, 23), new Point(8, 17), new Point(12, 17));
+        var mirrored = StrokeFont.strokes("L", 10, 20, 6, 0, true);
+        assertThat(mirrored.getFirst()).containsExactly(new Point(12, 23), new Point(12, 17), new Point(8, 17));
+        var rotated = StrokeFont.strokes("L", 10, 20, 6, 90, false);
+        assertThat(rotated.getFirst()).containsExactly(new Point(7, 18), new Point(13, 18), new Point(13, 22));
+        assertThat(StrokeFont.strokes("abc", 0, 0, 3, 0, false)).isEqualTo(StrokeFont.strokes("ABC", 0, 0, 3, 0, false));
+    }
+
+    private UUID pin(String reference, String number) {
+        return pad(reference, number).pinId();
     }
 
     private List<String> codes() {

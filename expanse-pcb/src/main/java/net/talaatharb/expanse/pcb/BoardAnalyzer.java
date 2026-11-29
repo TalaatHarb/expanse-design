@@ -85,6 +85,14 @@ public final class BoardAnalyzer {
                         List.of(via.id())));
             }
         }
+        for (var text : board.texts()) {
+            boolean outside = StrokeFont.strokes(text).stream().flatMap(List::stream).anyMatch(p -> p.xMm() < 0
+                    || p.yMm() < 0 || p.xMm() > board.widthMm() || p.yMm() > board.heightMm());
+            if (outside) {
+                findings.add(new Finding("PCB_SILK_OUTSIDE_BOARD", "WARNING", "Silkscreen text \"" + text.text()
+                        + "\" extends beyond the board outline.", List.of(text.id())));
+            }
+        }
         for (ZoneFill fill : fills) {
             if (fill.islands().isEmpty()) {
                 String name = project.nets().stream().filter(n -> n.id().equals(fill.netId())).findFirst()

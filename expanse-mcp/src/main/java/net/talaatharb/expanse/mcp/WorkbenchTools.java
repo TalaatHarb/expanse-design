@@ -72,6 +72,10 @@ public final class WorkbenchTools {
         add(tools, "project.list", "List projects", "List projects ordered by stable ID (offset defaults to 0, limit to 50).",
                 Kind.READ, List.of(opt("offset", OFFSET), opt("limit", LIMIT)),
                 args -> api.projects(args.integer("offset", 0, Integer.MAX_VALUE, 0), args.integer("limit", 1, 100, 50)));
+        add(tools, "project.list_samples", "List sample projects",
+                "List the built-in example projects (RLC, BJT, op-amp, logic, complex) that "
+                        + "project.create_from_sample can copy into a new project.",
+                Kind.READ, List.of(), args -> api.samples());
         add(tools, "project.get_summary", "Project summary", "Read project identity, revision and object counts.",
                 Kind.READ, List.of(req("projectId", UUID_SCHEMA)), args -> {
                     var project = api.project(args.uuid("projectId"));
@@ -152,7 +156,8 @@ public final class WorkbenchTools {
                             args.has("zeroInitialConditions") ? args.bool("zeroInitialConditions") : null, events));
                     return downsample(report, args.integer("maxPoints", 2, 5000, 200));
                 });
-        add(tools, "pcb.get_board", "PCB board", "Read board outline, rules, placements, pads, traces, vias and copper zones (with their computed fill).",
+        add(tools, "pcb.get_board", "PCB board", "Read board outline, rules, placements, pads, traces, vias, copper zones (with their computed fill) and "
+                        + "silkscreen texts (with their plotted strokes).",
                 Kind.READ, List.of(req("projectId", UUID_SCHEMA)), args -> {
                     var project = api.project(args.uuid("projectId"));
                     return Map.of("projectId", project.id(), "revision", project.revision(), "board", project.board());
@@ -161,7 +166,7 @@ public final class WorkbenchTools {
                 "Read the ratsnest (unrouted connections) and design-rule findings for the board.",
                 Kind.READ, List.of(req("projectId", UUID_SCHEMA)), args -> api.analyzeBoard(args.uuid("projectId")));
         add(tools, "pcb.export_fabrication", "Export fabrication files",
-                "Generate Gerber RS-274X layers (F_Cu, B_Cu, F_Mask, B_Mask, F_SilkS, Edge_Cuts), an Excellon drill "
+                "Generate Gerber RS-274X layers (F_Cu, B_Cu, F_Mask, B_Mask, F_SilkS, B_SilkS, Edge_Cuts), an Excellon drill "
                         + "file, a BOM and a pick-and-place CSV, plus the current board findings. Set includeContent "
                         + "to false to list file names and sizes only.",
                 Kind.READ, List.of(req("projectId", UUID_SCHEMA), opt("includeContent", Map.of("type", "boolean"))),
@@ -205,6 +210,10 @@ public final class WorkbenchTools {
         // ---- Mutations (one revision per call, all-or-nothing) ----
         add(tools, "project.create", "Create project", "Create an empty project with one sheet and a default board.",
                 Kind.WRITE, List.of(req("name", TEXT)), args -> api.create(new CreateProject(args.string("name"))));
+        add(tools, "project.create_from_sample", "Create project from sample",
+                "Create a new project as a copy of a built-in sample (see project.list_samples): schematic, placed "
+                        + "and routed board, ground pour and silkscreen.",
+                Kind.WRITE, List.of(req("sampleId", TEXT)), args -> api.createFromSample(args.string("sampleId")));
         add(tools, "project.apply_changes", "Apply change set",
                 "Atomically apply a list of operations as a single new revision. "
                         + (policy.allowDestructive() ? "" : "Destructive operations are disabled by policy. ")
@@ -311,6 +320,29 @@ public final class WorkbenchTools {
                 args -> single(args, new AutorouteOp(args.has("nets") ? args.strings("nets") : null,
                         args.optionalNumber("widthMm"), args.optionalNumber("viaDiameterMm"),
                         args.optionalNumber("viaDrillMm"))));
+        add(tools, "pcb.set_trace_layer", "Move traces to layer",
+                "Move traces to the top or bottom copper layer: either the listed trace IDs or every trace of net. "
+                        + "Vias are kept; check pcb.get_analysis for connections that now need a via.",
+                Kind.WRITE, List.of(req("projectId", UUID_SCHEMA), req("expectedRevision", REVISION),
+                        req("layer", Map.of("type", "string", "enum", List.of("top", "bottom"))),
+                        opt("traces", Map.of("type", "array", "maxItems", 10_000, "items", UUID_SCHEMA)),
+                        opt("net", TEXT)),
+                args -> single(args, new SetTraceLayerOp(args.has("traces") ? operationReader.convertValue(
+                        args.values.get("traces"), new TypeReference<List<UUID>>() { }) : null,
+                        args.optionalString("net"), args.string("layer"))));
+        add(tools, "pcb.add_text", "Add silkscreen text",
+                "Add silkscreen text centred on (xMm, yMm): printable ASCII up to 100 characters, layer top or "
+                        + "bottom (mirrored) defaulting to top, height 0.5-20 mm (default 1.5), rotation 0/90/180/270. "
+                        + "Edit or delete it with update_board_text / delete_board_text in project.apply_changes.",
+                Kind.WRITE, List.of(req("projectId", UUID_SCHEMA), req("expectedRevision", REVISION),
+                        req("text", Map.of("type", "string", "minLength", 1, "maxLength", 100)),
+                        req("xMm", NUMBER), req("yMm", NUMBER),
+                        opt("layer", Map.of("type", "string", "enum", List.of("top", "bottom"))),
+                        opt("heightMm", Map.of("type", "number", "minimum", 0.5, "maximum", 20)),
+                        opt("rotation", ROTATION)),
+                args -> single(args, new AddBoardTextOp(args.string("text"), args.optionalString("layer"),
+                        args.number("xMm"), args.number("yMm"), args.optionalNumber("heightMm"),
+                        args.optionalInteger("rotation"))));
         add(tools, "project.import_spice", "Import SPICE netlist",
                 "Create a new project from a SPICE netlist (R, C, L, DC V sources, D, Q, M and .model cards). "
                         + "Node 0 gets a ground symbol; other nodes become nets. Returns the snapshot and warnings.",

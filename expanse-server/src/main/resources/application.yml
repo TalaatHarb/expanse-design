@@ -17,6 +17,10 @@ spring:
       fail-on-null-for-primitives: true
   flyway:
     enabled: true
+# The built-in sample projects are added when the project store is empty (first start).
+expanse:
+  samples:
+    seed: ${EXPANSE_SAMPLES_SEED:true}
 # Anonymous liveness for clients and orchestrators: status only, never component details.
 management:
   endpoints:

@@ -336,6 +336,7 @@ public final class WorkbenchApplication extends Application implements Workbench
         var newProject = item("New project...", "Shortcut+N", this::newProject);
         var open = item("Open file...", "Shortcut+O", this::openFileDialog);
         var openServer = item("Open from server...", "Shortcut+Shift+O", this::openFromServerDialog);
+        var fromSample = item("New from sample...", null, this::newFromSample);
         var save = item("Save", "Shortcut+S", this::save);
         var saveAs = item("Save as...", "Shortcut+Shift+S", this::saveAs);
         var reload = item("Reload from server", "F5", () -> {
@@ -363,7 +364,7 @@ public final class WorkbenchApplication extends Application implements Workbench
         var importSpice = item("Import SPICE netlist...", null, this::importSpice);
         var exportSpice = item("Export SPICE netlist...", null, this::exportSpice);
         var exportFabrication = item("Export fabrication files...", null, this::exportFabrication);
-        var file = new Menu("File", null, newProject, open, openServer, new SeparatorMenuItem(), save, saveAs,
+        var file = new Menu("File", null, newProject, fromSample, open, openServer, new SeparatorMenuItem(), save, saveAs,
                 new SeparatorMenuItem(), importSpice, exportSpice, exportFabrication, new SeparatorMenuItem(), reload, close, new SeparatorMenuItem(), settings, new SeparatorMenuItem(), exit);
 
         var cut = item("Cut", "Shortcut+X", () -> clipboard(TextInputControl::cut, schematic::cut));
@@ -661,6 +662,38 @@ public final class WorkbenchApplication extends Application implements Workbench
             session.create(name);
             return state(null);
         }));
+    }
+
+    private void newFromSample() {
+        if (!confirmDiscard("opening a sample")) {
+            return;
+        }
+        run(api::samples, samples -> {
+            if (samples.isEmpty()) {
+                status("The server has no sample projects");
+                return;
+            }
+            var names = samples.stream().map(SampleView::name).toList();
+            var dialog = new ChoiceDialog<>(names.getFirst(), names);
+            dialog.setTitle("New from sample");
+            dialog.setHeaderText("Create a new project from a built-in sample circuit");
+            dialog.setContentText("Sample");
+            dialog.initOwner(stage);
+            var description = new Label(samples.getFirst().description());
+            description.setWrapText(true);
+            description.setMaxWidth(420);
+            dialog.selectedItemProperty().addListener((o, old, now) -> samples.stream()
+                    .filter(v -> v.name().equals(now)).findFirst().ifPresent(v -> description.setText(v.description())));
+            dialog.getDialogPane().setExpandableContent(null);
+            var content = new VBox(8, dialog.getDialogPane().getContent(), description);
+            dialog.getDialogPane().setContent(content);
+            dialog.showAndWait().flatMap(name -> samples.stream().filter(v -> v.name().equals(name)).findFirst())
+                    .ifPresent(sample -> runState(() -> {
+                        var created = api.createFromSample(sample.id());
+                        session.openFromServer(created.id());
+                        return state(null);
+                    }));
+        });
     }
 
     private FileChooser projectChooser() {

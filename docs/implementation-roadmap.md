@@ -116,6 +116,47 @@ without changing that user-authored plan.
   rendering and deletion), File menu SPICE import/export and fabrication export;
   GUI journey covering layout, autoroute, pour, fabrication, SPICE and 3D.
 
+## R0h: implemented PCB layers, silkscreen text and sample projects (schema 0.6)
+
+- [x] Schema 0.6 board silkscreen texts (0.5 migration adds an empty list);
+  built-in stroke font (printable ASCII), mirrored bottom text, off-board
+  silkscreen warning.
+- [x] Fabrication: F_SilkS (courtyards, reference designators, top text) and
+  B_SilkS (bottom text) Gerbers, 10 files in total.
+- [x] Operations `set_trace_layer` (traces or a whole net), `add_board_text`,
+  `update_board_text`, `delete_board_text` (31 operation types); MCP
+  `pcb.set_trace_layer`, `pcb.add_text`, `project.list_samples`,
+  `project.create_from_sample` (45 tools).
+- [x] Five (now six, see R0i) built-in sample projects (REST `GET /api/v1/samples`,
+  `POST /api/v1/samples/{id}/projects`), seeded into an empty store at server
+  start (`expanse.samples.seed`, default true); each validates, simulates and
+  is fully routed with a ground pour and silkscreen.
+- [x] Desktop layers panel (show/hide copper, silkscreen, vias, ratsnest; active
+  layer on top; hidden objects not pickable), *Flip layer*, *Move net to layer*,
+  text tool with drag/edit/delete, *File > New from sample...*; GUI journey.
+
+## R0i: implemented flip-flops, 555 timer and op-amp feedback fixes
+
+- [x] Flip-flops and latches: virtual D, JK, T flip-flops and SR latch
+  (`logic-dff`, `logic-jkff`, `logic-tff`, `logic-srlatch`) and the 74HC107
+  dual negative-edge JK flip-flop with clear, in the logic analysis and the
+  analog simulator; flip-flop units can trigger on the falling edge.
+- [x] 555 timer (`timer-555`, DIP-8): behavioural analog model (5k/10k CTRL
+  divider, THR/TRIG comparators with set priority, RESET below 0.7 V with a
+  100k pull-up, 10 ohm OUT and DIS switches) checked against the astable
+  frequency 1.44 / ((RA + 2 RB) C); symbols for the new kinds (DIP-8 layout).
+- [x] Op-amp feedback investigation: negative feedback (followers, inverting
+  and non-inverting amplifiers, active filters, log amps) already worked.
+  Integrators failed with `SIM_NO_CONVERGENCE` once the output saturated
+  (the Newton Jacobian floor made the iteration crawl), and positive-feedback
+  circuits (Schmitt triggers, relaxation oscillators) sat on their unstable
+  0 V equilibrium. The solver now fades the Jacobian floor during long Newton
+  runs and regenerates op-amps found in their linear region to the rail they
+  lean toward when that rail is self-consistent, so integrators ramp,
+  saturate and recover and relaxation oscillators oscillate at
+  2RC ln(1 + 2 R1/R2).
+- [x] Sixth sample project: 555 blinker with a 74HC107 divide-by-two.
+
 ## R0b: complete the foundation release gate
 
 1. Extend the GUI journeys to PCB routing and 3D (schematic journeys exist) and

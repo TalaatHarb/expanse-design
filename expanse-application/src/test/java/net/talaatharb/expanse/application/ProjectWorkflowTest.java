@@ -284,7 +284,8 @@ class ProjectWorkflowTest {
         var snapshot = service.get(project.id());
         assertThat(snapshot.revision()).isEqualTo(1);
         assertThat(snapshot.components()).extracting(ComponentView::kind)
-                .containsExactlyInAnyOrderElementsOf(Design.KINDS.stream().filter(k -> !k.startsWith("logic-") && !k.equals(Design.GENERIC_KIND))
+                .containsExactlyInAnyOrderElementsOf(Design.KINDS.stream().filter(k -> !k.startsWith("logic-") && !k.equals(Design.GENERIC_KIND)
+                                && !k.equals("timer-555"))
                         .flatMap(k -> k.equals("resistor") ? java.util.stream.Stream.of(k, k) : java.util.stream.Stream.of(k))
                         .toList());
         assertThat(snapshot.board().placements()).hasSize(13);
@@ -356,7 +357,7 @@ class ProjectWorkflowTest {
         Project reopened = json.read(saved);
         assertThat(reopened).isEqualTo(repository.get(project.id()));
         assertThat(json.write(reopened)).isEqualTo(saved);
-        assertThat(reopened.schemaVersion()).isEqualTo("0.5");
+        assertThat(reopened.schemaVersion()).isEqualTo("0.6");
 
         assertThatThrownBy(() -> service.importProject(new Document(saved)))
                 .isInstanceOfSatisfying(DesignException.class, e -> assertThat(e.code()).isEqualTo("PROJECT_EXISTS"));
@@ -405,7 +406,7 @@ class ProjectWorkflowTest {
     @Test
     void importRejectsUnsupportedUnknownMissingAndMalformedDataWithoutOverwriting() {
         String original = service.exportProject(project.id()).json();
-        assertThatThrownBy(() -> json.read(original.replace("\"0.5\"", "\"99.0\"")))
+        assertThatThrownBy(() -> json.read(original.replace("\"0.6\"", "\"99.0\"")))
                 .isInstanceOfSatisfying(DesignException.class,
                         e -> assertThat(e.code()).isEqualTo("UNSUPPORTED_SCHEMA"));
         assertThatThrownBy(() -> json.read(original.replaceFirst("\\{", "{\"unknown\":true,")))
@@ -423,8 +424,8 @@ class ProjectWorkflowTest {
 
     @Test
     void searchExposesKindsParametersAndReadiness() {
-        assertThat(service.search("")).hasSize(28);
-        assertThat(service.search("74hc")).hasSize(6);
+        assertThat(service.search("")).hasSize(34);
+        assertThat(service.search("74hc")).hasSize(7);
         assertThat(service.search("mos")).extracting(DefinitionView::kind).containsExactlyInAnyOrder("nmos", "pmos");
         assertThat(service.search("ground")).singleElement().satisfies(d -> assertThat(d.pcbReady()).isFalse());
         assertThat(service.capabilities()).allMatch(Capability::available);

@@ -33,6 +33,7 @@
       "xMm" : 66.03999999999999,
       "yMm" : 5.08
     } ],
+    "texts" : [ ],
     "thicknessMm" : 1.6,
     "traces" : [ ],
     "vias" : [ ],
@@ -1160,7 +1161,7 @@
   } ],
   "parts" : [ ],
   "revision" : 1,
-  "schemaVersion" : "0.5",
+  "schemaVersion" : "0.6",
   "sheets" : [ {
     "id" : "70341673-194c-4f82-86a6-a9c1fdf388c4",
     "name" : "Main"

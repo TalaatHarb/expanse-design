@@ -36,10 +36,18 @@ class ServerContractTest {
 
     @Test
     void feignClientAndControllerShareAWorkingRevisionedContract() {
-        assertThat(client.search("")).hasSize(28);
-        assertThat(client.search("74hc")).hasSize(6);
+        assertThat(client.search("")).hasSize(34);
+        assertThat(client.search("74hc")).hasSize(7);
         assertThat(client.search("resistor")).hasSize(1);
-        assertThat(client.projects(0, 100)).isNotNull();
+        assertThat(client.samples()).extracting(SampleView::id).containsExactly("basic-rlc", "bjt-led-switch",
+                "opamp-amplifier", "logic-half-adder", "timer-555-blinker", "light-alarm");
+        assertThat(client.projects(0, 100)).as("samples seeded into the empty store").extracting(Summary::name)
+                .contains("Basic RLC", "Logic half adder");
+        var sample = client.createFromSample("opamp-amplifier");
+        assertThat(sample.board().texts()).extracting(TextView::text).contains("OPAMP X11");
+        assertThat(sample.board().texts().getFirst().strokes()).isNotEmpty();
+        assertThatThrownBy(() -> client.createFromSample("missing")).isInstanceOfSatisfying(ConnectorException.class,
+                e -> assertThat(e.status()).isEqualTo(404));
         var project = client.create(new CreateProject("Contract circuit"));
         project = client.place(project.id(), new PlaceComponent(0, project.sheets().getFirst().id(),
                 "builtin.resistor", "R1", 10, 20));
@@ -57,7 +65,7 @@ class ServerContractTest {
                     assertThat(e.error().currentRevision()).isEqualTo(2);
                 });
         Document document = client.exportProject(id);
-        assertThat(document.json()).contains("\"schemaVersion\" : \"0.5\"");
+        assertThat(document.json()).contains("\"schemaVersion\" : \"0.6\"");
         assertThatThrownBy(() -> client.importProject(document))
                 .isInstanceOfSatisfying(ConnectorException.class, e -> assertThat(e.status()).isEqualTo(409));
         assertThat(client.capabilities()).anyMatch(c -> c.id().equals("simulation") && c.available());
@@ -114,7 +122,7 @@ class ServerContractTest {
         assertThat(client.analyzeBoard(project.id()).airwires()).isEmpty();
 
         var fabrication = client.fabrication(project.id());
-        assertThat(fabrication.files()).hasSize(9).extracting(FabricationFileView::name)
+        assertThat(fabrication.files()).hasSize(10).extracting(FabricationFileView::name)
                 .contains("Divider_fab-F_Cu.gbr", "Divider_fab.drl", "Divider_fab-BOM.csv");
         assertThat(fabrication.findings()).noneMatch(f -> f.severity().equals("ERROR"));
 

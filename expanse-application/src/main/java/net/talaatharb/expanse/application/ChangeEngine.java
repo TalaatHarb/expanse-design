@@ -7,10 +7,12 @@ import java.util.Objects;
 import java.util.UUID;
 import net.talaatharb.expanse.domain.Design;
 import net.talaatharb.expanse.domain.Design.Board;
+import net.talaatharb.expanse.domain.Design.BoardText;
 import net.talaatharb.expanse.domain.Design.Component;
 import net.talaatharb.expanse.domain.Design.Net;
 import net.talaatharb.expanse.domain.Design.Point;
 import net.talaatharb.expanse.domain.Design.Project;
+import net.talaatharb.expanse.domain.Design.Trace;
 import net.talaatharb.expanse.domain.Design.Via;
 import net.talaatharb.expanse.domain.Design.Wire;
 import net.talaatharb.expanse.domain.Design.Zone;
@@ -209,6 +211,47 @@ public final class ChangeEngine {
                         + result.traces().size() + " trace(s) and " + result.vias().size() + " via(s)"
                         + (result.unrouted().isEmpty() ? "" : "; unrouted: " + String.join(", ", result.unrouted())));
                 yield routed.project();
+            }
+            case SetTraceLayerOp op -> {
+                Design.require(Design.LAYERS.contains(op.layer()), "Layer must be top or bottom");
+                boolean byIds = op.traces() != null && !op.traces().isEmpty();
+                Design.require(byIds != !blank(op.net()), "set_trace_layer needs either traces or net, not both");
+                java.util.Set<UUID> ids;
+                String what;
+                if (byIds) {
+                    ids = new java.util.LinkedHashSet<>(op.traces());
+                    what = ids.size() + " trace(s)";
+                } else {
+                    Net net = net(p, op.net());
+                    ids = p.board().traces().stream().filter(t -> t.netId().equals(net.id())).map(Trace::id)
+                            .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
+                    Design.require(!ids.isEmpty(), "Net " + net.name() + " has no traces");
+                    what = "net " + net.name() + " (" + ids.size() + " trace(s))";
+                }
+                changes.add("Moved " + what + " to the " + op.layer() + " layer");
+                yield board.setTraceLayer(p, ids, op.layer());
+            }
+            case AddBoardTextOp op -> {
+                UUID id = UUID.randomUUID();
+                String layer = blank(op.layer()) ? "top" : op.layer();
+                Project next = board.addText(p, new BoardText(id, op.text(), layer, op.xMm(), op.yMm(),
+                        or(op.heightMm(), BoardText.DEFAULT_HEIGHT_MM), op.rotation() == null ? 0 : op.rotation()));
+                created.add(new CreatedObject("text", op.text(), id));
+                changes.add("Added " + layer + " silkscreen text \"" + op.text() + "\"");
+                yield next;
+            }
+            case UpdateBoardTextOp op -> {
+                BoardText old = BoardEditor.text(p.board(), op.textId());
+                BoardText next = new BoardText(old.id(), op.text() == null ? old.text() : op.text(),
+                        op.layer() == null ? old.layer() : op.layer(), or(op.xMm(), old.xMm()),
+                        or(op.yMm(), old.yMm()), or(op.heightMm(), old.heightMm()),
+                        op.rotation() == null ? old.rotation() : op.rotation());
+                changes.add("Updated silkscreen text \"" + next.text() + "\"");
+                yield board.updateText(p, next);
+            }
+            case DeleteBoardTextOp op -> {
+                changes.add("Deleted silkscreen text \"" + BoardEditor.text(p.board(), op.textId()).text() + "\"");
+                yield board.deleteText(p, op.textId());
             }
             case DrawWireOp op -> drawWire(p, op, changes, created);
             case DeleteWireOp op -> {

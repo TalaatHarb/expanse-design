@@ -50,7 +50,9 @@ public final class ProjectJson {
     public static final String PREVIOUS_VERSION = "0.2";
     public static final String WIRES_VERSION = "0.3";
     public static final String LABELS_VERSION = "0.4";
+    public static final String COPPER_VERSION = "0.5";
     private final Schema legacySchema;
+    private final Schema copperSchema;
     private final Schema labelsSchema;
     private final Schema previousSchema;
     private final Schema wiresSchema;
@@ -67,6 +69,7 @@ public final class ProjectJson {
         previousSchema = load(PREVIOUS_VERSION);
         wiresSchema = load(WIRES_VERSION);
         labelsSchema = load(LABELS_VERSION);
+        copperSchema = load(COPPER_VERSION);
     }
 
     private static Schema load(String version) {
@@ -127,6 +130,12 @@ public final class ProjectJson {
                             "Project JSON does not conform to schema 0.4; check required fields, types, IDs and units");
                 }
                 tree = migrateFromLabels((ObjectNode) tree);
+            } else if (version.isTextual() && COPPER_VERSION.equals(version.textValue())) {
+                if (!copperSchema.validate(tree).isEmpty()) {
+                    throw new DesignException("INVALID_DOCUMENT",
+                            "Project JSON does not conform to schema 0.5; check required fields, types, IDs and units");
+                }
+                tree = migrateFromCopper((ObjectNode) tree);
             } else if (version.isTextual() && !Design.SCHEMA_VERSION.equals(version.textValue())) {
                 throw new DesignException("UNSUPPORTED_SCHEMA", "Unsupported project schema: " + version.textValue());
             }
@@ -148,7 +157,7 @@ public final class ProjectJson {
     /**
      * 0.1 documents carried pin-only definition snapshots. Migration substitutes the current built-in definition
      * with the same ID (pins must match), adds default parameter values, rotation 0 and an empty board.
-     * Identity and revision are preserved so a migrated project keeps its history position. Continues to 0.5.
+     * Identity and revision are preserved so a migrated project keeps its history position. Continues to 0.6.
      */
     private JsonNode migrateFromLegacy(ObjectNode tree) {
         tree.put("schemaVersion", Design.SCHEMA_VERSION);
@@ -190,12 +199,19 @@ public final class ProjectJson {
         return migrateFromLabels(tree);
     }
 
-    /** 0.4 → 0.5: the board gains (empty) vias and copper zones. */
+    /** 0.4 → 0.5: the board gains (empty) vias and copper zones. Continues. */
     private JsonNode migrateFromLabels(ObjectNode tree) {
         tree.put("schemaVersion", Design.SCHEMA_VERSION);
         ObjectNode board = (ObjectNode) tree.get("board");
         board.putArray("vias");
         board.putArray("zones");
+        return migrateFromCopper(tree);
+    }
+
+    /** 0.5 → 0.6: the board gains (empty) silkscreen texts. */
+    private JsonNode migrateFromCopper(ObjectNode tree) {
+        tree.put("schemaVersion", Design.SCHEMA_VERSION);
+        ((ObjectNode) tree.get("board")).putArray("texts");
         return tree;
     }
 

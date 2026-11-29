@@ -86,7 +86,17 @@ public final class ComponentLibrary {
             dip14("builtin.74hc86", "74HC86 quad 2-input XOR", "logic-74hc86", quadPins()),
             dip14("builtin.74hc74", "74HC74 dual D flip-flop", "logic-74hc74",
                     List.of("1CLR", "1D", "1CLK", "1PRE", "1Q", "1QN", "GND", "2QN", "2Q", "2PRE", "2CLK", "2D",
-                            "2CLR", "VCC")));
+                            "2CLR", "VCC")),
+            flipFlop("dff", "D flip-flop", "D", "CLK"),
+            flipFlop("jkff", "JK flip-flop", "J", "CLK", "K"),
+            flipFlop("tff", "T flip-flop (toggle)", "T", "CLK"),
+            flipFlop("srlatch", "SR latch", "S", "R"),
+            dip14("builtin.74hc107", "74HC107 dual JK flip-flop (clear, negative edge)", "logic-74hc107",
+                    List.of("1J", "1QN", "1Q", "1K", "2Q", "2QN", "GND", "2J", "2CLK", "2CLR", "2K", "1CLK", "1CLR",
+                            "VCC")),
+            dip("builtin.timer-555", "1.0", "555 timer (DIP-8)", "timer-555",
+                    List.of("GND", "TRIG", "OUT", "RESET", "CTRL", "THR", "DIS", "VCC"),
+                    Set.of("GND", "TRIG", "OUT", "RESET", "THR", "VCC"), List.of()));
 
     public List<Definition> all() {
         return definitions;
@@ -147,6 +157,18 @@ public final class ComponentLibrary {
         return new Definition("builtin.logic-" + function, "1.0", name, "logic-" + function,
                 List.of(new PinDefinition("1", "A", true), new PinDefinition("2", "B", true),
                         new PinDefinition("3", "Y", true)), gateParameters(), VIRTUAL, NO_BODY);
+    }
+
+    /** Single schematic-only flip-flop or latch with outputs Q and QN after the inputs, implicitly powered. */
+    private static Definition flipFlop(String function, String name, String... inputs) {
+        List<PinDefinition> pins = new java.util.ArrayList<>();
+        for (String input : inputs) {
+            pins.add(new PinDefinition(String.valueOf(pins.size() + 1), input, true));
+        }
+        pins.add(new PinDefinition(String.valueOf(pins.size() + 1), "Q", true));
+        pins.add(new PinDefinition(String.valueOf(pins.size() + 1), "QN", false));
+        return new Definition("builtin.logic-" + function, "1.0", name, "logic-" + function, pins, gateParameters(),
+                VIRTUAL, NO_BODY);
     }
 
     private static List<String> quadPins() {

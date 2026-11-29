@@ -34,8 +34,15 @@ public final class CircuitSimulator {
     /** LEDs are specified by their forward voltage at this current. */
     static final double LED_REFERENCE_CURRENT = 0.02;
     private static final double OPAMP_MIN_SLOPE = 1e-3;
+    private static final double REGENERATION_SATURATED = 0.99;
+    private static final int REGENERATION_ITERATIONS = 60;
     /** Output resistance of behavioural logic outputs. */
     static final double LOGIC_OUTPUT_OHMS = 50;
+    static final double TIMER_SWITCH_OHMS = 10;
+    static final double TIMER_DIVIDER_TOP_OHMS = 5e3;
+    static final double TIMER_DIVIDER_BOTTOM_OHMS = 10e3;
+    static final double TIMER_RESET_PULLUP_OHMS = 100e3;
+    static final double TIMER_RESET_VOLTS = 0.7;
     private static final int LOGIC_SETTLE_PASSES = 50;
 
     public record SwitchEvent(String reference, double timeS, String state) {
@@ -105,7 +112,7 @@ public final class CircuitSimulator {
             boolean[] states = switchStates(circuit, options, t);
             double[] previous = x;
             circuit.updateLogic(previous, t);
-            x = circuit.solve(previous, previous, h, states, 1.0);
+            x = circuit.regenerate(circuit.solve(previous, previous, h, states, 1.0), previous, h, states);
             lastPins = circuit.pinCurrents(x, previous, h, states);
             if (step % stride == 0 || step == steps) {
                 record(time, voltages, currents, t, circuit.voltages(x), lastPins);
@@ -203,6 +210,15 @@ public final class CircuitSimulator {
         record LogicPart(Component component, Logic.Part part, int index, Map<String, Integer> pins, int vcc,
                          int gnd, double vHigh) implements Element {
         }
+
+        /**
+         * Behavioural 555: a 5k/10k CTRL divider sets the thresholds (2/3 and 1/3 VCC), THR above CTRL resets and
+         * TRIG below CTRL/2 sets (set wins), RESET below 0.7 V forces a reset and has a 100k pull-up. OUT is a
+         * {@link #TIMER_SWITCH_OHMS} switch to VCC or GND and DIS shorts to GND while the latch is reset.
+         */
+        record Timer(Component component, int index, int gnd, int trig, int out, int reset, int ctrl, int thr,
+                     int dis, int vcc) implements Element {
+        }
     }
 
     static final class Circuit {
@@ -213,11 +229,18 @@ public final class CircuitSimulator {
         final Map<String, Map<String, Integer>> componentPins = new HashMap<>();
         final List<String> groundNames = new ArrayList<>();
         final List<Element.LogicPart> logicParts = new ArrayList<>();
+        final List<Element.Timer> timers = new ArrayList<>();
+        boolean[] timerQ = new boolean[0];
         char[][] logicLevels = new char[0][];
         char[][][] logicMemory = new char[0][][];
         int nodes;
         int branches;
         boolean nonlinear;
+        /** Current op-amp Jacobian floor; it fades during long Newton runs so saturated outputs converge. */
+        double opAmpMinSlope = OPAMP_MIN_SLOPE;
+        /** While testing for regeneration, this op-amp's output is tied to one rail through its output resistance. */
+        Element.OpAmp forcedOpAmp;
+        boolean forcedHigh;
 
         Circuit(Project project) {
             Map<UUID, Net> netOfPin = new HashMap<>();
@@ -335,6 +358,12 @@ public final class CircuitSimulator {
                         elements.add(new Element.OpAmp(c, p.get("3"), p.get("2"), p.get("6"), p.get("7"), p.get("4"),
                                 positive(c, "openLoopGain"), positive(c, "outputResistance")));
                     }
+                    case "timer-555" -> {
+                        var timer = new Element.Timer(c, timers.size(), p.get("1"), p.get("2"), p.get("3"),
+                                p.get("4"), p.get("5"), p.get("6"), p.get("7"), p.get("8"));
+                        timers.add(timer);
+                        elements.add(timer);
+                    }
                     case "ground" -> {
                     }
                     case Design.GENERIC_KIND -> warnings.add(c.reference() + " (" + c.definition().name()
@@ -366,6 +395,7 @@ public final class CircuitSimulator {
                     default -> throw new IllegalStateException("Unexpected branch element");
                 });
             }
+            timerQ = new boolean[timers.size()];
             logicLevels = new char[logicParts.size()][];
             logicMemory = new char[logicParts.size()][][];
             for (var part : logicParts) {
@@ -392,12 +422,14 @@ public final class CircuitSimulator {
                     + "diode/LED Shockley (no series resistance, breakdown or capacitance; LED Is from forwardVoltage "
                     + "at 20 mA); op-amp tanh-limited open-loop gain to the supply rails behind outputResistance; "
                     + "logic outputs " + (int) LOGIC_OUTPUT_OHMS + " ohm to supply/GND, inputs switch at half "
-                    + "supply and are sampled once per time step; 1 pS node leakage; backward-Euler integration";
+                    + "supply and are sampled once per time step; 555 timer behavioural (5k/10k CTRL divider, comparator latch "
+                    + "sampled once per time step, " + (int) TIMER_SWITCH_OHMS + " ohm OUT/DIS switches); "
+                    + "1 pS node leakage; backward-Euler integration";
         }
 
         /** DC operating point with logic outputs iterated until they agree with their inputs. */
         double[] settledOperatingPoint(boolean[] states) {
-            if (logicParts.isEmpty()) {
+            if (logicParts.isEmpty() && timers.isEmpty()) {
                 return operatingPoint(states);
             }
             double[] x = new double[size()];
@@ -412,9 +444,26 @@ public final class CircuitSimulator {
             return x;
         }
 
-        /** Re-evaluates logic outputs from node voltages at time t; returns true when any output changed. */
+        /**
+         * Re-evaluates logic outputs and 555 latches from node voltages at time t; returns true when any output
+         * changed.
+         */
         boolean updateLogic(double[] x, double t) {
             boolean changed = false;
+            for (var timer : timers) {
+                double low = v(x, timer.gnd());
+                double ctrl = v(x, timer.ctrl()) - low;
+                boolean q = timerQ[timer.index()];
+                if (v(x, timer.vcc()) - low < 1 || v(x, timer.reset()) - low < TIMER_RESET_VOLTS) {
+                    q = false;
+                } else if (v(x, timer.trig()) - low < ctrl / 2) {
+                    q = true;
+                } else if (v(x, timer.thr()) - low > ctrl) {
+                    q = false;
+                }
+                changed |= q != timerQ[timer.index()];
+                timerQ[timer.index()] = q;
+            }
             for (var element : logicParts) {
                 Component c = element.component();
                 char[] next = new char[logicLevels[element.index()].length];
@@ -451,7 +500,7 @@ public final class CircuitSimulator {
         double[] operatingPoint(boolean[] states) {
             double[] guess = new double[size()];
             try {
-                return solve(guess, null, 0, states, 1.0);
+                return regenerate(solve(guess, null, 0, states, 1.0), null, 0, states);
             } catch (DesignException e) {
                 if (!nonlinear || !"SIM_NO_CONVERGENCE".equals(e.code())) {
                     throw e;
@@ -462,13 +511,77 @@ public final class CircuitSimulator {
             for (int step = 1; step <= 20; step++) {
                 guess = solve(guess, null, 0, states, step / 20.0);
             }
-            return guess;
+            return regenerate(guess, null, 0, states);
+        }
+
+        /**
+         * Positive feedback (Schmitt triggers, relaxation oscillators, latches) gives the static op-amp model an
+         * unstable linear-region solution alongside saturated ones, and Newton happily settles on the unstable one.
+         * A real op-amp regenerates to a rail, so for every op-amp found in its linear region this solves the
+         * circuit with that output tied to the rail it leans toward (the positive rail on a tie) and checks that the
+         * result drives the op-amp into the same rail. If so, the circuit is regenerative and the saturated
+         * solution, polished by a normal Newton run, is kept; with negative feedback the tied solution drives the
+         * output the other way and the linear solution stands.
+         */
+        double[] regenerate(double[] x, double[] previous, double h, boolean[] states) {
+            for (Element element : elements) {
+                if (!(element instanceof Element.OpAmp o) || o.out() < 0) {
+                    continue;
+                }
+                double top = v(x, o.vPlus());
+                double bottom = v(x, o.vMinus());
+                double mid = (top + bottom) / 2;
+                double half = (top - bottom) / 2;
+                if (half < 0.1 || Math.abs(opAmpDrive(o, x)) > REGENERATION_SATURATED) {
+                    continue;
+                }
+                boolean high = x[o.out()] >= mid - 1e-9 * half;
+                double[] tied;
+                forcedOpAmp = o;
+                forcedHigh = high;
+                try {
+                    tied = newton(x, previous, h, states, 1.0, REGENERATION_ITERATIONS, -1);
+                } finally {
+                    forcedOpAmp = null;
+                }
+                if (tied == null || opAmpDrive(o, tied) * (high ? 1 : -1) < REGENERATION_SATURATED) {
+                    continue;
+                }
+                double[] polished = newton(tied, previous, h, states, 1.0, REGENERATION_ITERATIONS, -1);
+                if (polished != null && opAmpDrive(o, polished) * (high ? 1 : -1) > REGENERATION_SATURATED) {
+                    x = polished;
+                }
+            }
+            return x;
+        }
+
+        /** tanh of the op-amp's scaled drive: about ±1 when saturated, near 0 in the linear region. */
+        private static double opAmpDrive(Element.OpAmp o, double[] x) {
+            double mid = (v(x, o.vPlus()) + v(x, o.vMinus())) / 2;
+            double half = Math.max((v(x, o.vPlus()) - v(x, o.vMinus())) / 2, 1e-3);
+            return Math.tanh((o.gain() * (v(x, o.inP()) - v(x, o.inN())) - mid) / half);
         }
 
         double[] solve(double[] start, double[] previous, double h, boolean[] states, double scale) {
+            double[] x = newton(start, previous, h, states, scale, nonlinear ? 600 : 1, -1);
+            if (x == null) {
+                throw new DesignException("SIM_NO_CONVERGENCE",
+                        "Newton iteration did not converge; check transistor bias");
+            }
+            return x;
+        }
+
+        /**
+         * Newton-Raphson from {@code start}; null when it does not converge within {@code iterations}. A negative
+         * {@code minSlope} uses the regular op-amp Jacobian floor for the first 300 iterations, then a fading one;
+         * otherwise the floor is fixed (0 gives the exact Jacobian).
+         */
+        private double[] newton(double[] start, double[] previous, double h, boolean[] states, double scale,
+                                int iterations, double minSlope) {
             double[] x = start.clone();
-            int limit = nonlinear ? 300 : 1;
-            for (int iteration = 0; iteration < limit; iteration++) {
+            for (int iteration = 0; iteration < iterations; iteration++) {
+                opAmpMinSlope = minSlope >= 0 ? minSlope
+                        : OPAMP_MIN_SLOPE * Math.pow(0.5, Math.max(0, iteration - 299));
                 int n = size();
                 double[][] a = new double[n][n];
                 double[] rhs = new double[n];
@@ -496,7 +609,7 @@ public final class CircuitSimulator {
                     return x;
                 }
             }
-            throw new DesignException("SIM_NO_CONVERGENCE", "Newton iteration did not converge; check transistor bias");
+            return null;
         }
 
         private void stamp(Element element, double[][] a, double[] rhs, double[] x, double[] previous, double h,
@@ -537,8 +650,21 @@ public final class CircuitSimulator {
                     conductance(a, d.a(), d.k(), GMIN);
                     nonlinear(a, rhs, x, new int[]{d.a(), d.k()}, voltages -> diode(d, voltages));
                 }
+                case Element.OpAmp o when o == forcedOpAmp ->
+                        conductance(a, o.out(), forcedHigh ? o.vPlus() : o.vMinus(), 1 / o.rOut());
                 case Element.OpAmp o -> nonlinear(a, rhs, x, new int[]{o.inP(), o.inN(), o.out(), o.vPlus(),
-                        o.vMinus()}, voltages -> opAmp(o, voltages), (v, i, jacobian) -> opAmpSlope(o, v, i, jacobian));
+                        o.vMinus()}, voltages -> opAmp(o, voltages),
+                        (v, i, jacobian) -> opAmpSlope(o, v, i, jacobian, opAmpMinSlope));
+                case Element.Timer t -> {
+                    conductance(a, t.vcc(), t.ctrl(), 1 / TIMER_DIVIDER_TOP_OHMS);
+                    conductance(a, t.ctrl(), t.gnd(), 1 / TIMER_DIVIDER_BOTTOM_OHMS);
+                    conductance(a, t.reset(), t.vcc(), 1 / TIMER_RESET_PULLUP_OHMS);
+                    boolean q = timerQ[t.index()];
+                    conductance(a, t.out(), q ? t.vcc() : t.gnd(), 1 / TIMER_SWITCH_OHMS);
+                    if (!q) {
+                        conductance(a, t.dis(), t.gnd(), 1 / TIMER_SWITCH_OHMS);
+                    }
+                }
                 case Element.LogicPart l -> {
                     double g = 1 / LOGIC_OUTPUT_OHMS;
                     List<String> outputs = l.part().outputPins();
@@ -613,14 +739,17 @@ public final class CircuitSimulator {
 
         /**
          * A saturated tanh has a vanishing slope, which leaves Newton bouncing between the rails. Keep at least
-         * {@link #OPAMP_MIN_SLOPE} of the open-loop gain in the input columns so every step pulls toward the
-         * linear region.
+         * {@code minSlope} (initially {@link #OPAMP_MIN_SLOPE}) of the open-loop gain in the input columns so early
+         * steps pull toward the linear region. If Newton has not converged after its usual iteration budget the floor
+         * fades: an output that really is saturated (an integrator that reached its rail) then gets its exact, flat
+         * Jacobian instead of creeping toward the solution.
          */
-        private static void opAmpSlope(Element.OpAmp o, double[] v, double[] i, double[][] jacobian) {
+        private static void opAmpSlope(Element.OpAmp o, double[] v, double[] i, double[][] jacobian,
+                                       double minSlope) {
             double mid = (v[3] + v[4]) / 2;
             double half = Math.max((v[3] - v[4]) / 2, 1e-3);
             double t = Math.tanh((o.gain() * (v[0] - v[1]) - mid) / half);
-            double slope = o.gain() * Math.max(1 - t * t, OPAMP_MIN_SLOPE) / o.rOut();
+            double slope = o.gain() * Math.max(1 - t * t, minSlope) / o.rOut();
             double[] rows = {0, 0, -slope, i[2] < 0 ? slope : 0, i[2] > 0 ? slope : 0};
             for (int r = 2; r < 5; r++) {
                 jacobian[r][0] = rows[r];
@@ -727,6 +856,7 @@ public final class CircuitSimulator {
                         yield all;
                     }
                     case Element.LogicPart l -> logicCurrents(l, x);
+                    case Element.Timer t -> timerCurrents(t, x);
                 };
                 Map<String, Double> pins = new LinkedHashMap<>();
                 var definitionPins = element.component().definition().pins();
@@ -764,6 +894,31 @@ public final class CircuitSimulator {
                 }
                 into.merge(outputs.get(o), current, Double::sum);
             }
+            double[] result = new double[definitionPins.size()];
+            for (int i = 0; i < result.length; i++) {
+                result[i] = into.getOrDefault(definitionPins.get(i).number(), 0.0);
+            }
+            return result;
+        }
+
+        /** Currents into each 555 pin, in definition order. */
+        private double[] timerCurrents(Element.Timer t, double[] x) {
+            Map<String, Double> into = new HashMap<>();
+            java.util.function.BiConsumer<String[], double[]> flow = (pins, nodes) -> {
+                double current = (v(x, (int) nodes[0]) - v(x, (int) nodes[1])) / nodes[2];
+                into.merge(pins[0], current, Double::sum);
+                into.merge(pins[1], -current, Double::sum);
+            };
+            flow.accept(new String[]{"8", "5"}, new double[]{t.vcc(), t.ctrl(), TIMER_DIVIDER_TOP_OHMS});
+            flow.accept(new String[]{"5", "1"}, new double[]{t.ctrl(), t.gnd(), TIMER_DIVIDER_BOTTOM_OHMS});
+            flow.accept(new String[]{"4", "8"}, new double[]{t.reset(), t.vcc(), TIMER_RESET_PULLUP_OHMS});
+            boolean q = timerQ[t.index()];
+            flow.accept(new String[]{"3", q ? "8" : "1"}, new double[]{t.out(), q ? t.vcc() : t.gnd(),
+                    TIMER_SWITCH_OHMS});
+            if (!q) {
+                flow.accept(new String[]{"7", "1"}, new double[]{t.dis(), t.gnd(), TIMER_SWITCH_OHMS});
+            }
+            var definitionPins = t.component().definition().pins();
             double[] result = new double[definitionPins.size()];
             for (int i = 0; i < result.length; i++) {
                 result[i] = into.getOrDefault(definitionPins.get(i).number(), 0.0);

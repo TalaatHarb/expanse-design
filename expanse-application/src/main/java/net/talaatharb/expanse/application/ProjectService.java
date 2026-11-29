@@ -255,6 +255,42 @@ public final class ProjectService {
         return new SpiceImportResult(snapshot(project), plan.warnings());
     }
 
+    public List<SampleView> samples() {
+        return SampleProjects.list();
+    }
+
+    /** Builds a new project from a built-in sample. */
+    public Snapshot createFromSample(String sampleId) {
+        Project project = buildSample(SampleProjects.get(sampleId));
+        repository.insert(project);
+        LOG.info("action=project.create_from_sample sample={} project={} outcome=success", sampleId, project.id());
+        return snapshot(project);
+    }
+
+    /** Adds every sample as a project when the store is empty (first start of a local server). */
+    public int seedSamples() {
+        if (!repository.list(0, 1).isEmpty()) {
+            return 0;
+        }
+        for (SampleView sample : SampleProjects.list()) {
+            repository.insert(buildSample(SampleProjects.get(sample.id())));
+        }
+        LOG.info("action=project.seed_samples count={} outcome=success", SampleProjects.list().size());
+        return SampleProjects.list().size();
+    }
+
+    private Project buildSample(SampleProjects.Sample sample) {
+        Project project = Project.create(sample.view().name());
+        var operations = sample.operations();
+        for (int from = 0; from < operations.size(); from += 500) {
+            project = engine.apply(project, operations.subList(from, Math.min(operations.size(), from + 500)))
+                    .project();
+        }
+        return new Project(project.schemaVersion(), project.id(), project.name(), 0, project.createdAt(),
+                Instant.now(), project.sheets(), project.components(), project.nets(), project.board(),
+                project.parts(), project.extensions());
+    }
+
     public Document exportProject(UUID id) {
         return new Document(json.write(repository.get(id)));
     }
@@ -308,7 +344,7 @@ public final class ProjectService {
     public List<Capability> capabilities() {
         return List.of(
                 new Capability("project.lifecycle", true,
-                        "Revisioned projects, canonical JSON 0.5 import/export with 0.1-0.4 migration"),
+                        "Revisioned projects, canonical JSON 0.6 import/export with 0.1-0.5 migration"),
                 new Capability("schematic.basic", true,
                         "R, L, C, sources, rails, ground, switches, BJTs and MOSFETs with typed parameters"),
                 new Capability("schematic.wires", true, "Wire graphics with bends, free ends and junctions"),
@@ -327,8 +363,12 @@ public final class ProjectService {
                 new Capability("pcb", true, "Two-layer placement, orthogonal routing, ratsnest and basic DRC"),
                 new Capability("pcb.copper", true, "Vias and copper zones with clearance-aware fills"),
                 new Capability("pcb.autoroute", true, "Grid A* autorouter on both layers with vias"),
+                new Capability("pcb.layers", true, "Move traces between copper layers; top/bottom silkscreen text"),
+                new Capability("samples", true, "Built-in example projects: " + String.join(", ",
+                        SampleProjects.list().stream().map(SampleView::name).toList())),
                 new Capability("pcb.fabrication", true,
-                        "Gerber RS-274X X2 layers, Excellon drill, BOM and pick-and-place CSV"),
+                        "Gerber RS-274X X2 copper, mask, silkscreen (with text) and outline layers, Excellon drill, "
+                                + "BOM and pick-and-place CSV"),
                 new Capability("assembly3d", true, "Parametric bodies derived from the board; collision checks"),
                 new Capability("mcp.read", true, "Separate stdio MCP bridge using the same authenticated API"),
                 new Capability("mcp.mutate", true, "Preview/apply change sets; mutations configurable per bridge"));
@@ -366,6 +406,7 @@ public final class ProjectService {
         p.board().traces().forEach(t -> ids.add(t.id()));
         p.board().vias().forEach(v -> ids.add(v.id()));
         p.board().zones().forEach(z -> ids.add(z.id()));
+        p.board().texts().forEach(t -> ids.add(t.id()));
         return ids;
     }
 

@@ -70,6 +70,12 @@ public interface WorkbenchApi {
     @PostMapping("/api/v1/projects/import-spice")
     SpiceImportResult importSpice(@Valid @RequestBody SpiceImport request);
 
+    @GetMapping("/api/v1/samples")
+    List<SampleView> samples();
+
+    @PostMapping("/api/v1/samples/{sampleId}/projects")
+    Snapshot createFromSample(@PathVariable("sampleId") String sampleId);
+
     @PutMapping("/api/v1/projects/{id}/document")
     Snapshot replaceDocument(@PathVariable("id") UUID id, @Valid @RequestBody ReplaceDocument request);
 

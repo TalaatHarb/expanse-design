@@ -8,6 +8,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import net.talaatharb.expanse.domain.Design.Board;
+import net.talaatharb.expanse.domain.Design.BoardText;
 import net.talaatharb.expanse.domain.Design.Component;
 import net.talaatharb.expanse.domain.Design.Placement;
 import net.talaatharb.expanse.domain.Design.Point;
@@ -28,6 +29,7 @@ public final class FabricationExporter {
     public static final double MASK_EXPANSION_MM = 0.05;
     public static final double SILK_WIDTH_MM = 0.15;
     public static final double EDGE_WIDTH_MM = 0.1;
+    public static final double REFERENCE_HEIGHT_MM = 1.0;
 
     public record FabricationFile(String name, String mediaType, String content) {
     }
@@ -41,7 +43,8 @@ public final class FabricationExporter {
         files.add(gerber(base + "-B_Cu.gbr", copper(project, pads, fills, "bottom", "Copper,L2,Bot")));
         files.add(gerber(base + "-F_Mask.gbr", mask(project, pads, "top", "Soldermask,Top")));
         files.add(gerber(base + "-B_Mask.gbr", mask(project, pads, "bottom", "Soldermask,Bot")));
-        files.add(gerber(base + "-F_SilkS.gbr", silk(project)));
+        files.add(gerber(base + "-F_SilkS.gbr", silk(project, "top", "Legend,Top")));
+        files.add(gerber(base + "-B_SilkS.gbr", silk(project, "bottom", "Legend,Bot")));
         files.add(gerber(base + "-Edge_Cuts.gbr", outline(project)));
         files.add(new FabricationFile(base + ".drl", "text/plain", drill(project, pads)));
         files.add(new FabricationFile(base + "-BOM.csv", "text/csv", bom(project)));
@@ -103,18 +106,42 @@ public final class FabricationExporter {
         return g.finish();
     }
 
-    /** Courtyard outlines of the placed footprints. */
-    private static String silk(Project project) {
-        Gerber g = new Gerber(project, "Legend,Top", "Positive");
-        g.select(g.circle(SILK_WIDTH_MM));
-        for (Placement placement : project.board().placements()) {
-            Rect r = PcbGeometry.courtyard(project.component(placement.componentId()), placement);
-            if (r.width() > 0 && r.height() > 0) {
-                g.box(r.centerX() - r.width() / 2, r.centerY() - r.height() / 2, r.centerX() + r.width() / 2,
-                        r.centerY() + r.height() / 2);
+    /**
+     * Silkscreen legend of one side: footprints (all mounted on top) contribute their courtyard outline and reference
+     * designator; board texts are plotted with the stroke font, mirrored on the bottom side.
+     */
+    private static String silk(Project project, String side, String function) {
+        Gerber g = new Gerber(project, function, "Positive");
+        if ("top".equals(side)) {
+            g.select(g.circle(SILK_WIDTH_MM));
+            for (Placement placement : project.board().placements()) {
+                Component component = project.component(placement.componentId());
+                Rect r = PcbGeometry.courtyard(component, placement);
+                if (r.width() > 0 && r.height() > 0) {
+                    g.box(r.centerX() - r.width() / 2, r.centerY() - r.height() / 2, r.centerX() + r.width() / 2,
+                            r.centerY() + r.height() / 2);
+                    plot(g, StrokeFont.strokes(component.reference(), r.centerX(),
+                            r.centerY() + r.height() / 2 + REFERENCE_HEIGHT_MM * 0.8, REFERENCE_HEIGHT_MM, 0, false),
+                            StrokeFont.strokeWidth(REFERENCE_HEIGHT_MM));
+                }
+            }
+        }
+        for (BoardText text : project.board().texts()) {
+            if (text.layer().equals(side)) {
+                plot(g, StrokeFont.strokes(text), StrokeFont.strokeWidth(text.heightMm()));
             }
         }
         return g.finish();
+    }
+
+    private static void plot(Gerber g, List<List<Point>> strokes, double width) {
+        g.select(g.circle(width));
+        for (List<Point> stroke : strokes) {
+            g.move(stroke.getFirst().xMm(), stroke.getFirst().yMm());
+            for (int i = 1; i < stroke.size(); i++) {
+                g.line(stroke.get(i).xMm(), stroke.get(i).yMm());
+            }
+        }
     }
 
     private static String outline(Project project) {

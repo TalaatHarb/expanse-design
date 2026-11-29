@@ -44,7 +44,6 @@ final class Symbols {
             Map.entry("logic-input", Map.of("1", new double[]{LEAD, 0})),
             Map.entry("logic-clock", Map.of("1", new double[]{LEAD, 0})));
     private static final double DIP_PIN_X = 3 * GRID;
-    private static final double DIP_HALF_HEIGHT = 4 * GRID;
 
     private Symbols() {
     }
@@ -64,21 +63,40 @@ final class Symbols {
     }
 
     static boolean isDip(String kind) {
-        return kind.startsWith("logic-74");
+        return kind.startsWith("logic-74") || kind.equals("timer-555");
     }
 
-    /** DIP-14 schematic layout: pins 1-7 down the left side, 8-14 up the right side, like the package. */
-    private static double[] dipPin(String number) {
+    /** Box symbols with named pins: custom parts and the single flip-flops/latches. */
+    static boolean isBox(String kind) {
+        return kind.equals("generic")
+                || List.of("logic-dff", "logic-jkff", "logic-tff", "logic-srlatch").contains(kind);
+    }
+
+    /**
+     * DIP schematic layout: pins 1..n/2 down the left side and the rest up the right side, like the package, with
+     * the middle row (the fourth for DIP-14, the second for DIP-8) on the symbol origin.
+     */
+    private static double[] dipPin(String number, int count) {
         int n;
         try {
             n = Integer.parseInt(number);
         } catch (NumberFormatException e) {
             return null;
         }
-        if (n < 1 || n > 14) {
+        if (n < 1 || n > count) {
             return null;
         }
-        return n <= 7 ? new double[]{-DIP_PIN_X, (n - 4) * GRID} : new double[]{DIP_PIN_X, (11 - n) * GRID};
+        int half = count / 2;
+        int center = (half + 1) / 2;
+        return n <= half ? new double[]{-DIP_PIN_X, (n - center) * GRID}
+                : new double[]{DIP_PIN_X, (count + 1 - n - center) * GRID};
+    }
+
+    /** Top and bottom of a DIP body, one grid step beyond the outer pin rows. */
+    private static double[] dipBody(int count) {
+        int half = count / 2;
+        int center = (half + 1) / 2;
+        return new double[]{-center * GRID, (half + 1 - center) * GRID};
     }
 
     /** Pin 1 = emitter/source (bottom), 2 = base/gate (left), 3 = collector/drain (top). */
@@ -101,10 +119,10 @@ final class Symbols {
         if (known != null && known.containsKey(pin.number())) {
             return known.get(pin.number());
         }
-        if (isDip(kind) && dipPin(pin.number()) != null) {
-            return dipPin(pin.number());
+        if (isDip(kind) && dipPin(pin.number(), pins.size()) != null) {
+            return dipPin(pin.number(), pins.size());
         }
-        if (kind.equals("generic")) {
+        if (isBox(kind)) {
             return genericPin(pins, pins.indexOf(pin));
         }
         int index = pins.indexOf(pin);
@@ -128,8 +146,10 @@ final class Symbols {
             case "logic-input", "logic-clock" -> new double[]{LEAD, GRID};
             case "logic-and", "logic-or", "logic-nand", "logic-nor", "logic-xor", "logic-not" ->
                     new double[]{LEAD, GRID + 0.5};
-            case "generic" -> new double[]{2 * GRID, genericHalfHeight(component.pins().size())};
-            default -> isDip(component.kind()) ? new double[]{DIP_PIN_X, DIP_HALF_HEIGHT + 1}
+            case "generic", "logic-dff", "logic-jkff", "logic-tff", "logic-srlatch" ->
+                    new double[]{2 * GRID, genericHalfHeight(component.pins().size())};
+            default -> isDip(component.kind()) ? new double[]{DIP_PIN_X,
+                    Math.max(-dipBody(component.pins().size())[0], dipBody(component.pins().size())[1]) + 1}
                     : new double[]{LEAD, LEAD};
         };
         int rotation = Math.floorMod(component.rotation(), 180);
@@ -156,6 +176,9 @@ final class Symbols {
 
     /** The headline value shown next to the symbol, e.g. {@code 4.7k} or {@code closed}. */
     static String value(ComponentView component) {
+        if (component.kind().equals("timer-555")) {
+            return "555";
+        }
         if (isDip(component.kind())) {
             return "74HC" + component.kind().substring("logic-74hc".length()).toUpperCase(java.util.Locale.ROOT);
         }
@@ -320,7 +343,7 @@ final class Symbols {
             default -> {
                 if (isDip(component.kind())) {
                     drawDip(g, component);
-                } else if (component.kind().equals("generic")) {
+                } else if (isBox(component.kind())) {
                     drawGeneric(g, component);
                 } else {
                     g.strokeRect(-LEAD, -GRID, 2 * LEAD, 2 * GRID);
@@ -395,12 +418,13 @@ final class Symbols {
 
     private static void drawDip(GraphicsContext g, ComponentView component) {
         double body = 2 * GRID;
-        g.strokeRect(-body, -DIP_HALF_HEIGHT, 2 * body, 2 * DIP_HALF_HEIGHT);
-        g.strokeArc(-0.8, -DIP_HALF_HEIGHT - 0.8, 1.6, 1.6, 180, 180, ArcType.OPEN);
+        double[] extent = dipBody(component.pins().size());
+        g.strokeRect(-body, extent[0], 2 * body, extent[1] - extent[0]);
+        g.strokeArc(-0.8, extent[0] - 0.8, 1.6, 1.6, 180, 180, ArcType.OPEN);
         g.setFont(Font.font(1.1));
         g.setTextBaseline(VPos.CENTER);
         for (PinView pin : component.pins()) {
-            double[] at = dipPin(pin.number());
+            double[] at = dipPin(pin.number(), component.pins().size());
             if (at == null) {
                 continue;
             }

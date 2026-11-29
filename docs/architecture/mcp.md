@@ -19,8 +19,8 @@ annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
 
 | Kind | Tools |
 | --- | --- |
-| Read (20) | design.get_capabilities, project.list, project.get_summary, project.get_snapshot, schematic.list_components, schematic.get_component, schematic.list_nets, schematic.get_net, library.search_components, parts.list, design.get_violations, simulation.run, pcb.get_board, pcb.get_analysis, assembly.get_scene, assembly.check, project.get_history, project.preview_changes, pcb.export_fabrication, simulation.export_spice |
-| Edit (18) | project.create, project.apply_changes, schematic.place_component, schematic.move_component, schematic.connect_pins, schematic.set_properties, schematic.draw_wire, schematic.place_net_label, parts.define, pcb.sync_board, pcb.place_footprint, pcb.route, pcb.add_via, pcb.add_zone, pcb.autoroute, project.import_spice, project.undo, project.redo |
+| Read (21) | design.get_capabilities, project.list, project.list_samples, project.get_summary, project.get_snapshot, schematic.list_components, schematic.get_component, schematic.list_nets, schematic.get_net, library.search_components, parts.list, design.get_violations, simulation.run, pcb.get_board, pcb.get_analysis, assembly.get_scene, assembly.check, project.get_history, project.preview_changes, pcb.export_fabrication, simulation.export_spice |
+| Edit (22) | project.create, project.create_from_sample, project.apply_changes, schematic.place_component, schematic.move_component, schematic.connect_pins, schematic.set_properties, schematic.draw_wire, schematic.place_net_label, parts.define, pcb.sync_board, pcb.place_footprint, pcb.route, pcb.add_via, pcb.add_zone, pcb.autoroute, pcb.set_trace_layer, pcb.add_text, project.import_spice, project.undo, project.redo |
 | Destructive (2) | schematic.delete_component, project.delete |
 
 Tool input schemas are generated with the registrations and reject unknown
@@ -54,6 +54,12 @@ route; zones are re-filled whenever the board is read. `pcb.export_fabrication`
 returns Gerber/Excellon/CSV file contents (`includeContent=false` for names and
 sizes only) plus DRC findings. `delete_via`/`delete_zone` are destructive
 operations available through `project.apply_changes`.
+`pcb.set_trace_layer` moves explicit traces or every trace of one net to `top`
+or `bottom`; `pcb.add_text` places silkscreen text (bottom text is mirrored).
+`update_board_text` and the destructive `delete_board_text` are change-set
+operations. `pcb.get_board` returns each text's plotted strokes. `project.list_samples`
+and `project.create_from_sample` expose the built-in sample circuits, each
+created as a new, fully laid-out project.
 
 ## Credentials and deployment
 

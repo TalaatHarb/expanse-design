@@ -66,6 +66,20 @@ class DesktopGeometryTest {
                 .hasSize(14);
         assertThat(Symbols.referencePrefix("logic-clock")).isEqualTo("CLK");
         assertThat(Symbols.value(dip)).isEqualTo("74HC00");
+
+        var timer = component("timer-555", 0, "1", "2", "3", "4", "5", "6", "7", "8");
+        assertThat(Symbols.pin(timer, timer.pins().get(0))).as("555 pin 1 top left")
+                .containsExactly(10 - 7.62, 20 - 2.54);
+        assertThat(Symbols.pin(timer, timer.pins().get(7))).as("555 pin 8 opposite pin 1")
+                .containsExactly(10 + 7.62, 20 - 2.54);
+        assertThat(timer.pins().stream().map(p -> java.util.Arrays.toString(Symbols.pin(timer, p))).distinct())
+                .hasSize(8);
+        assertThat(Symbols.value(timer)).isEqualTo("555");
+
+        var jk = component("logic-jkff", 0, "1", "2", "3", "4", "5");
+        assertThat(Symbols.pin(jk, jk.pins().get(0))[0]).as("J on the left").isLessThan(10);
+        assertThat(Symbols.pin(jk, jk.pins().get(3))[0]).as("Q on the right").isGreaterThan(10);
+        assertThat(Symbols.value(jk)).isEqualTo("JKFF");
     }
 
     @Test

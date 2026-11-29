@@ -31,7 +31,8 @@ class McpContractTest {
         var api = mock(WorkbenchApi.class);
         UUID id = UUID.fromString("00000000-0000-0000-0000-000000000001");
         when(api.project(id)).thenReturn(new Snapshot(id, "MCP circuit", 7, List.of(), List.of(), List.of(),
-                new BoardView(100, 80, 1.6, 0.2, List.of(), List.of(), List.of(), List.of(), List.of()), List.of()));
+                new BoardView(100, 80, 1.6, 0.2, List.of(), List.of(), List.of(), List.of(), List.of(), List.of()),
+                List.of()));
         try (var serverInput = new PipedInputStream(65536);
              var clientWrite = new PipedOutputStream(serverInput);
              var clientInput = new PipedInputStream(65536);
@@ -53,7 +54,7 @@ class McpContractTest {
                         """);
                 JsonNode discovered = mapper.readTree(reads.submit(reader::readLine).get(10, TimeUnit.SECONDS));
                 JsonNode tools = discovered.path("result").path("tools");
-                assertThat(tools.size()).isEqualTo(20);
+                assertThat(tools.size()).isEqualTo(21);
                 for (JsonNode tool : tools) {
                     assertThat(tool.path("name").asText()).doesNotContain("place", "apply", "connect", "delete", "create");
                     assertThat(tool.path("annotations").path("readOnlyHint").asBoolean()).as(tool.toString()).isTrue();
@@ -136,6 +137,18 @@ class McpContractTest {
         call(mapper, tools, "pcb.autoroute", Map.of("projectId", id.toString(), "expectedRevision", 8,
                 "nets", List.of("GND"), "widthMm", 0.3));
         verify(api).applyChanges(id, new ChangeSet(8, List.of(new AutorouteOp(List.of("GND"), 0.3, null, null))));
+        UUID trace = UUID.fromString("00000000-0000-0000-0000-0000000000aa");
+        call(mapper, tools, "pcb.set_trace_layer", Map.of("projectId", id.toString(), "expectedRevision", 9,
+                "traces", List.of(trace.toString()), "layer", "bottom"));
+        verify(api).applyChanges(id, new ChangeSet(9, List.of(new SetTraceLayerOp(List.of(trace), null, "bottom"))));
+        call(mapper, tools, "pcb.add_text", Map.of("projectId", id.toString(), "expectedRevision", 10,
+                "text", "REV A", "xMm", 20, "yMm", 5, "layer", "bottom"));
+        verify(api).applyChanges(id, new ChangeSet(10, List.of(new AddBoardTextOp("REV A", "bottom", 20, 5, null,
+                null))));
+        when(api.createFromSample("basic-rlc")).thenReturn(new Snapshot(id, "Basic RLC", 0, List.of(), List.of(),
+                List.of(), null, List.of()));
+        call(mapper, tools, "project.create_from_sample", Map.of("sampleId", "basic-rlc"));
+        verify(api).createFromSample("basic-rlc");
         verifyNoMoreInteractions(api);
 
         var full = byName(new WorkbenchTools(api, mapper, McpPolicy.full()).specifications());
@@ -149,7 +162,7 @@ class McpContractTest {
         var schema = WorkbenchTools.operationsSchema();
         @SuppressWarnings("unchecked")
         var variants = (List<Map<String, Object>>) ((Map<String, Object>) schema.get("items")).get("oneOf");
-        assertThat(variants).hasSize(27);
+        assertThat(variants).hasSize(31);
         var place = variants.stream().filter(v -> ((Map<?, ?>) v.get("properties")).get("op")
                 .equals(Map.of("const", "place_component"))).findFirst().orElseThrow();
         assertThat((List<Object>) place.get("required"))

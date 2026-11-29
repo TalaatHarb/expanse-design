@@ -11,7 +11,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 public final class Design {
-    public static final String SCHEMA_VERSION = "0.5";
+    public static final String SCHEMA_VERSION = "0.6";
     /** Kind of user-defined parts without a simulation model; drawn as a box with pins on both sides. */
     public static final String GENERIC_KIND = "generic";
     /** Project-local part definitions use this ID prefix, so they never collide with built-in definitions. */
@@ -20,7 +20,8 @@ public final class Design {
             "power-rail", "ground", "switch", "npn", "pnp", "nmos", "pmos", "diode", "led", "opamp", "logic-input",
             "logic-clock", "logic-and",
             "logic-or", "logic-nand", "logic-nor", "logic-xor", "logic-not", "logic-74hc00", "logic-74hc04",
-            "logic-74hc08", "logic-74hc32", "logic-74hc86", "logic-74hc74", GENERIC_KIND);
+            "logic-74hc08", "logic-74hc32", "logic-74hc86", "logic-74hc74", "logic-dff", "logic-jkff", "logic-tff",
+            "logic-srlatch", "logic-74hc107", "timer-555", GENERIC_KIND);
     public static final Set<Integer> ROTATIONS = Set.of(0, 90, 180, 270);
     public static final Set<String> LAYERS = Set.of("top", "bottom");
     private static final Pattern COLOR = Pattern.compile("^#[0-9a-fA-F]{6}$");
@@ -308,8 +309,29 @@ public final class Design {
         }
     }
 
+    /**
+     * Silkscreen text on the top or bottom side, centred on ({@code xMm}, {@code yMm}) and rotated counter-clockwise.
+     * Bottom-side text is mirrored so it reads correctly from below. Printable ASCII only (the plotter font).
+     */
+    public record BoardText(UUID id, String text, String layer, double xMm, double yMm, double heightMm,
+                            int rotation) {
+        public static final double DEFAULT_HEIGHT_MM = 1.5;
+
+        public BoardText {
+            Objects.requireNonNull(id, "Text ID");
+            require(text != null && !text.isBlank() && text.length() <= 100 && text.chars().allMatch(c -> c >= 32
+                    && c < 127), "Board text must be 1 to 100 printable ASCII characters");
+            require(LAYERS.contains(layer), "Text layer must be top or bottom (silkscreen side)");
+            require(finite(xMm, yMm) && Math.abs(xMm) <= 10_000 && Math.abs(yMm) <= 10_000,
+                    "Text coordinates must be finite and within ±10 m");
+            require(heightMm >= 0.5 && heightMm <= 20, "Text height must be between 0.5 and 20 mm");
+            require(ROTATIONS.contains(rotation), "Rotation must be 0, 90, 180 or 270 degrees");
+        }
+    }
+
     public record Board(double widthMm, double heightMm, double thicknessMm, double clearanceMm,
-                        List<Placement> placements, List<Trace> traces, List<Via> vias, List<Zone> zones) {
+                        List<Placement> placements, List<Trace> traces, List<Via> vias, List<Zone> zones,
+                        List<BoardText> texts) {
         public Board {
             require(widthMm > 0 && heightMm > 0 && widthMm <= 2000 && heightMm <= 2000,
                     "Board size must be between 0 and 2000 mm");
@@ -319,23 +341,32 @@ public final class Design {
             traces = List.copyOf(traces);
             vias = List.copyOf(vias);
             zones = List.copyOf(zones);
+            texts = List.copyOf(texts);
+            require(texts.size() <= 500, "A board holds at most 500 texts");
             unique(placements.stream().map(Placement::componentId).toList(), "board placement");
         }
 
         public static Board empty() {
-            return new Board(80, 60, 1.6, 0.2, List.of(), List.of(), List.of(), List.of());
+            return new Board(80, 60, 1.6, 0.2, List.of(), List.of(), List.of(), List.of(), List.of());
         }
 
         public Board with(List<Placement> nextPlacements, List<Trace> nextTraces) {
-            return new Board(widthMm, heightMm, thicknessMm, clearanceMm, nextPlacements, nextTraces, vias, zones);
+            return new Board(widthMm, heightMm, thicknessMm, clearanceMm, nextPlacements, nextTraces, vias, zones,
+                    texts);
         }
 
         public Board withCopper(List<Trace> nextTraces, List<Via> nextVias, List<Zone> nextZones) {
-            return new Board(widthMm, heightMm, thicknessMm, clearanceMm, placements, nextTraces, nextVias, nextZones);
+            return new Board(widthMm, heightMm, thicknessMm, clearanceMm, placements, nextTraces, nextVias, nextZones,
+                    texts);
         }
 
         public Board resized(double nextWidth, double nextHeight, double nextThickness, double nextClearance) {
-            return new Board(nextWidth, nextHeight, nextThickness, nextClearance, placements, traces, vias, zones);
+            return new Board(nextWidth, nextHeight, nextThickness, nextClearance, placements, traces, vias, zones,
+                    texts);
+        }
+
+        public Board withTexts(List<BoardText> nextTexts) {
+            return new Board(widthMm, heightMm, thicknessMm, clearanceMm, placements, traces, vias, zones, nextTexts);
         }
 
         /** Drops copper (traces, vias, zones) of nets that are not in {@code netIds}. */

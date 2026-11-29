@@ -109,6 +109,89 @@ class LogicSimulatorTest {
     }
 
     @Test
+    void virtualToggleAndJkFlipFlopsDivideTheClock() {
+        place("CK", "builtin.logic-clock", Map.of("frequency", "1k"));
+        place("H", "builtin.logic-input", Map.of("level", "high"));
+        place("T1", "builtin.logic-tff", Map.of());
+        place("J1", "builtin.logic-jkff", Map.of());
+        place("P", "builtin.logic-not", Map.of());
+        place("P2", "builtin.logic-not", Map.of());
+        connect("CLK", "CK.1", "T1.CLK", "J1.CLK");
+        connect("ONE", "H.1", "T1.T", "J1.J", "J1.K");
+        connect("QT", "T1.Q", "P.A");
+        connect("QJ", "J1.Q", "P2.A");
+        var result = logic.simulate(project, 4.2e-3, List.of());
+        for (String node : List.of("QT", "QJ")) {
+            var q = result.series().get(node);
+            assertThat(q.subList(1, q.size())).as(node).extracting(LogicSimulator.Transition::level)
+                    .containsExactly("1", "0", "1", "0");
+            assertThat(q.get(1).timeS()).as(node).isCloseTo(0.5e-3 + 10e-9, within(1e-12));
+        }
+    }
+
+    @Test
+    void jkFlipFlopSetsResetsAndHolds() {
+        for (String jk : List.of("10", "01", "00")) {
+            project = Project.create("jk");
+            place("CK", "builtin.logic-clock", Map.of("frequency", "1k"));
+            place("J", "builtin.logic-input", Map.of("level", jk.charAt(0) == '1' ? "high" : "low"));
+            place("K", "builtin.logic-input", Map.of("level", jk.charAt(1) == '1' ? "high" : "low"));
+            place("U1", "builtin.logic-jkff", Map.of());
+            connect("CLK", "CK.1", "U1.CLK");
+            connect("JIN", "J.1", "U1.J");
+            connect("KIN", "K.1", "U1.K");
+            place("P", "builtin.logic-not", Map.of());
+            place("PN", "builtin.logic-not", Map.of());
+            connect("Q", "U1.Q", "P.A");
+            connect("QN", "U1.QN", "PN.A");
+            var levels = logic.simulate(project, 1.2e-3, List.of()).levels();
+            String q = jk.equals("10") ? "1" : "0";
+            assertThat(levels).as("JK " + jk).containsEntry("Q", q).containsEntry("QN", q.equals("1") ? "0" : "1");
+        }
+    }
+
+    @Test
+    void srLatchSetsResetsAndForbiddenStateDrivesBothLow() {
+        Map<String, String> expected = Map.of("10", "10", "01", "01", "11", "00");
+        expected.forEach((sr, outputs) -> {
+            project = Project.create("sr");
+            place("S", "builtin.logic-input", Map.of("level", sr.charAt(0) == '1' ? "high" : "low"));
+            place("R", "builtin.logic-input", Map.of("level", sr.charAt(1) == '1' ? "high" : "low"));
+            place("U1", "builtin.logic-srlatch", Map.of());
+            connect("SIN", "S.1", "U1.S");
+            connect("RIN", "R.1", "U1.R");
+            place("P", "builtin.logic-not", Map.of());
+            place("PN", "builtin.logic-not", Map.of());
+            connect("Q", "U1.Q", "P.A");
+            connect("QN", "U1.QN", "PN.A");
+            var levels = logic.simulate(project, 1e-6, List.of()).levels();
+            assertThat(levels.get("Q") + levels.get("QN")).as("SR " + sr).isEqualTo(outputs);
+        });
+    }
+
+    @Test
+    void dualJk74hc107TogglesOnFallingEdgesAndClearHolds() {
+        powered("U1", "builtin.74hc107");
+        place("CK", "builtin.logic-clock", Map.of("frequency", "1k"));
+        place("PWR2", "builtin.power-rail", Map.of());
+        place("LOW", "builtin.logic-input", Map.of("level", "low"));
+        connect("CLK", "CK.1", "U1.1CLK", "U1.2CLK");
+        connect("ONE", "PWR2.1", "U1.1J", "U1.1K", "U1.1CLR", "U1.2J", "U1.2K");
+        connect("CLR2", "LOW.1", "U1.2CLR");
+        place("P", "builtin.logic-not", Map.of());
+        place("P2", "builtin.logic-not", Map.of());
+        connect("Q1", "U1.1Q", "P.A");
+        connect("Q2", "U1.2Q", "P2.A");
+        var result = logic.simulate(project, 4.2e-3, List.of());
+        var q = result.series().get("Q1");
+        // Clock rises at 0.5 ms and falls at 1, 2, 3, 4 ms; the 74HC107 acts on the falling edge.
+        assertThat(q.subList(1, q.size())).extracting(LogicSimulator.Transition::level)
+                .containsExactly("1", "0", "1", "0");
+        assertThat(q.get(1).timeS()).isCloseTo(1e-3 + 10e-9, within(1e-12));
+        assertThat(result.levels()).containsEntry("Q2", "0");
+    }
+
+    @Test
     void pullUpReadsHighUntilTheSwitchClosesToGround() {
         place("PWR", "builtin.power-rail", Map.of());
         place("R1", "builtin.resistor", Map.of("resistance", "10k"));

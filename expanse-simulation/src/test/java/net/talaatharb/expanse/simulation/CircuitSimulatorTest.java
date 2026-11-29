@@ -248,6 +248,126 @@ class CircuitSimulatorTest {
     }
 
     @Test
+    void opAmpIntegratorRampsThenSaturatesWithoutLosingConvergence() {
+        opAmpWithSplitSupply();
+        place("VS", "builtin.dc-source", Map.of("voltage", "1"));
+        place("R1", "builtin.resistor", Map.of("resistance", "10k"));
+        place("C1", "builtin.capacitor", Map.of("capacitance", "100n"));
+        connect("VIN", "VS.+", "R1.1");
+        connect("INN", "R1.2", "U1.IN-", "C1.1");
+        connect("OUT", "U1.OUT", "C1.2");
+        connect("GND", "VS.-", "U1.IN+", "G1.1");
+        var result = simulator.simulate(project, new Options("transient", 20e-3, 10e-6, true, List.of()));
+        // -Vin / RC = -1 V/ms until the output reaches the negative rail around 15 ms.
+        assertThat(valueAt(result, "OUT", 5e-3)).isCloseTo(-5, within(0.1));
+        assertThat(valueAt(result, "INN", 5e-3)).isCloseTo(0, within(1e-3));
+        assertThat(result.nodeVoltages().get("OUT")).isLessThan(-14);
+        assertThat(result.nodeVoltages().get("INN")).isGreaterThan(0.1);
+    }
+
+    @Test
+    void opAmpRelaxationOscillatorRegeneratesFromTheUnstableEquilibrium() {
+        opAmpWithSplitSupply();
+        place("R1", "builtin.resistor", Map.of("resistance", "10k"));
+        place("R2", "builtin.resistor", Map.of("resistance", "10k"));
+        place("R3", "builtin.resistor", Map.of("resistance", "10k"));
+        place("C1", "builtin.capacitor", Map.of("capacitance", "100n"));
+        connect("OUT", "U1.OUT", "R2.1", "R3.1");
+        connect("INP", "U1.IN+", "R2.2", "R1.1");
+        connect("INN", "U1.IN-", "R3.2", "C1.1");
+        connect("GND", "R1.2", "C1.2", "G1.1");
+        var result = simulator.simulate(project, new Options("transient", 12e-3, 5e-6, true, List.of()));
+        var out = result.voltageSeries().get("OUT");
+        assertThat(out.stream().mapToDouble(Double::doubleValue).max().orElseThrow()).isGreaterThan(14);
+        assertThat(out.stream().mapToDouble(Double::doubleValue).min().orElseThrow()).isLessThan(-14);
+        assertThat(result.voltageSeries().get("INN")).allSatisfy(v -> assertThat(Math.abs(v)).isLessThan(7.7));
+        // Period 2RC ln(1 + 2 R1/R2) = 2.197 ms once the capacitor swings between the +-7.5 V thresholds.
+        List<Double> rising = crossings(result, "OUT", 0);
+        assertThat(rising).hasSizeGreaterThanOrEqualTo(4);
+        double period = (rising.getLast() - rising.get(1)) / (rising.size() - 2);
+        assertThat(period).isCloseTo(2 * 10e3 * 100e-9 * Math.log(3), withinPercentage(4));
+    }
+
+    @Test
+    void opAmpLogAmplifierFollowsTheDiodeInTheFeedbackPath() {
+        opAmpWithSplitSupply();
+        place("VS", "builtin.dc-source", Map.of("voltage", "1"));
+        place("R1", "builtin.resistor", Map.of("resistance", "10k"));
+        place("D1", "builtin.diode", Map.of());
+        connect("VIN", "VS.+", "R1.1");
+        connect("INN", "R1.2", "U1.IN-", "D1.A");
+        connect("OUT", "U1.OUT", "D1.K");
+        connect("GND", "VS.-", "U1.IN+", "G1.1");
+        var result = simulator.simulate(project, Options.operatingPoint());
+        // 100 uA through the diode: OUT = -n VT ln(I / Is).
+        assertThat(result.nodeVoltages().get("OUT")).isCloseTo(-0.48, within(0.03));
+        assertThat(result.nodeVoltages().get("INN")).isCloseTo(0, within(1e-3));
+    }
+
+    @Test
+    void timer555AstableMatchesTheDatasheetFrequency() {
+        astable555(false);
+        var result = simulator.simulate(project, new Options("transient", 8e-3, 2e-6, true, List.of()));
+        // f = 1.44 / ((RA + 2 RB) C) with RA = 1k, RB = 10k, C = 100n; the capacitor swings between 1/3 and 2/3 VCC.
+        List<Double> rising = crossings(result, "OUT", 2.5);
+        assertThat(rising).hasSizeGreaterThanOrEqualTo(4);
+        double period = (rising.getLast() - rising.get(1)) / (rising.size() - 2);
+        assertThat(period).isCloseTo(0.693 * 21e3 * 100e-9, withinPercentage(4));
+        var cap = result.voltageSeries().get("CAP");
+        var late = cap.subList(cap.size() / 2, cap.size());
+        assertThat(late.stream().mapToDouble(Double::doubleValue).max().orElseThrow()).isCloseTo(10 / 3.0, within(0.1));
+        assertThat(late.stream().mapToDouble(Double::doubleValue).min().orElseThrow()).isCloseTo(5 / 3.0, within(0.1));
+        assertThat(result.voltageSeries().get("OUT").stream().mapToDouble(Double::doubleValue).max().orElseThrow())
+                .isCloseTo(5, within(0.05));
+        assertThat(result.models()).contains("555");
+    }
+
+    @Test
+    void timer555ResetHoldsTheOutputLow() {
+        astable555(true);
+        var result = simulator.simulate(project, new Options("transient", 3e-3, 5e-6, true, List.of()));
+        assertThat(result.voltageSeries().get("OUT")).allSatisfy(v -> assertThat(v).isLessThan(0.1));
+        assertThat(result.nodeVoltages().get("CAP")).isLessThan(0.1);
+    }
+
+    private void opAmpWithSplitSupply() {
+        place("VP", "builtin.power-rail", Map.of("voltage", "15"));
+        place("VN", "builtin.power-rail", Map.of("voltage", "-15"));
+        place("G1", "builtin.ground", Map.of());
+        place("U1", "builtin.opamp", Map.of());
+        connect("VPLUS", "VP.1", "U1.V+");
+        connect("VMINUS", "VN.1", "U1.V-");
+    }
+
+    private void astable555(boolean resetLow) {
+        place("VP", "builtin.power-rail", Map.of("voltage", "5"));
+        place("G1", "builtin.ground", Map.of());
+        place("U1", "builtin.timer-555", Map.of());
+        place("RA", "builtin.resistor", Map.of("resistance", "1k"));
+        place("RB", "builtin.resistor", Map.of("resistance", "10k"));
+        place("C1", "builtin.capacitor", Map.of("capacitance", "100n"));
+        place("RL", "builtin.resistor", Map.of("resistance", "1k"));
+        connect("VCC", "VP.1", "U1.VCC", "RA.1");
+        connect(resetLow ? "GND" : "VCC", resetLow ? "G1.1" : "VP.1", "U1.RESET");
+        connect("DIS", "RA.2", "U1.DIS", "RB.1");
+        connect("CAP", "RB.2", "U1.THR", "U1.TRIG", "C1.1");
+        connect("OUT", "U1.OUT", "RL.1");
+        connect("GND", "G1.1", "U1.GND", "C1.2", "RL.2");
+    }
+
+    /** Times at which the node crosses {@code level} going up. */
+    private static List<Double> crossings(CircuitSimulator.Result result, String node, double level) {
+        var series = result.voltageSeries().get(node);
+        List<Double> times = new java.util.ArrayList<>();
+        for (int i = 1; i < series.size(); i++) {
+            if (series.get(i - 1) < level && series.get(i) >= level) {
+                times.add(result.time().get(i));
+            }
+        }
+        return times;
+    }
+
+    @Test
     void invalidCircuitsAndRequestsAreRejectedWithCodes() {
         place("R1", "builtin.resistor", Map.of());
         place("R2", "builtin.resistor", Map.of());

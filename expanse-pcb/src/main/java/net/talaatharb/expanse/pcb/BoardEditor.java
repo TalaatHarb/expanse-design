@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 import net.talaatharb.expanse.domain.Design;
 import net.talaatharb.expanse.domain.Design.Board;
+import net.talaatharb.expanse.domain.Design.BoardText;
 import net.talaatharb.expanse.domain.Design.Component;
 import net.talaatharb.expanse.domain.Design.Placement;
 import net.talaatharb.expanse.domain.Design.Point;
@@ -125,6 +126,49 @@ public final class BoardEditor {
             throw new DesignException("ZONE_NOT_FOUND", "Zone not found: " + zoneId);
         }
         return project.withBoard(board.withCopper(board.traces(), board.vias(), zones));
+    }
+
+    /**
+     * Moves traces to another copper layer. Vias stay where they are; a moved trace may need new vias where it meets
+     * copper on the other layer, which the design-rule check reports as unrouted connections.
+     */
+    public Project setTraceLayer(Project project, java.util.Collection<UUID> traceIds, String layer) {
+        Design.require(Design.LAYERS.contains(layer), "Layer must be top or bottom");
+        Design.require(!traceIds.isEmpty(), "Choose at least one trace");
+        Board board = project.board();
+        for (UUID id : traceIds) {
+            if (board.traces().stream().noneMatch(t -> t.id().equals(id))) {
+                throw new DesignException("TRACE_NOT_FOUND", "Trace not found: " + id);
+            }
+        }
+        var traces = board.traces().stream().map(t -> traceIds.contains(t.id())
+                ? new Trace(t.id(), t.netId(), layer, t.widthMm(), t.points()) : t).toList();
+        return project.withBoard(board.withCopper(traces, board.vias(), board.zones()));
+    }
+
+    public Project addText(Project project, BoardText text) {
+        Board board = project.board();
+        var texts = new ArrayList<>(board.texts());
+        texts.add(text);
+        return project.withBoard(board.withTexts(texts));
+    }
+
+    public Project updateText(Project project, BoardText text) {
+        Board board = project.board();
+        text(board, text.id());
+        return project.withBoard(board.withTexts(board.texts().stream()
+                .map(t -> t.id().equals(text.id()) ? text : t).toList()));
+    }
+
+    public Project deleteText(Project project, UUID textId) {
+        Board board = project.board();
+        text(board, textId);
+        return project.withBoard(board.withTexts(board.texts().stream().filter(t -> !t.id().equals(textId)).toList()));
+    }
+
+    public static BoardText text(Board board, UUID textId) {
+        return board.texts().stream().filter(t -> t.id().equals(textId)).findFirst()
+                .orElseThrow(() -> new DesignException("TEXT_NOT_FOUND", "Board text not found: " + textId));
     }
 
     /** Routes the unrouted connections and adds the resulting traces and vias in one edit. */

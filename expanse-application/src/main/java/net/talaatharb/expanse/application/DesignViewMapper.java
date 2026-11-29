@@ -131,6 +131,13 @@ public interface DesignViewMapper {
                 zone.clearanceMm(), fill);
     }
 
+    default TextView text(net.talaatharb.expanse.domain.Design.BoardText text) {
+        return new TextView(text.id(), text.text(), text.layer(), text.xMm(), text.yMm(), text.heightMm(),
+                text.rotation(), net.talaatharb.expanse.pcb.StrokeFont.strokeWidth(text.heightMm()),
+                net.talaatharb.expanse.pcb.StrokeFont.strokes(text).stream()
+                        .map(stroke -> stroke.stream().map(this::point).toList()).toList());
+    }
+
     default Snapshot snapshot(Project project) {
         var board = project.board();
         var fills = new ZoneFiller().fill(project);
@@ -143,7 +150,8 @@ public interface DesignViewMapper {
                         board.traces().stream().map(this::trace).toList(),
                         PcbGeometry.pads(project).stream().map(this::pad).toList(),
                         board.vias().stream().map(this::via).toList(),
-                        board.zones().stream().map(z -> zone(z, fills)).toList()),
+                        board.zones().stream().map(z -> zone(z, fills)).toList(),
+                        board.texts().stream().map(this::text).toList()),
                 project.parts().stream().map(this::part).toList());
     }
 }

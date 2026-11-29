@@ -71,8 +71,10 @@ transaction durability; filesystem export additionally uses a sibling temporary
 file, backup, and atomic replacement. Unsupported atomic replacement is reported
 as an error, never silently downgraded.
 
-Flyway migration versions and JSON schema versions are separate. Schema `0.5`
-is current: it adds vias (position, diameter, drill, net) and copper zones
+Flyway migration versions and JSON schema versions are separate. Schema `0.6`
+is current: it adds silkscreen texts (text, side, position, height, rotation) to
+the board; strokes are derived from a built-in vector font, not stored. `0.5`
+documents migrate by adding an empty list. Schema `0.5` added vias (position, diameter, drill, net) and copper zones
 (net, layer, outline polygon, clearance) to the board; fills are derived, not
 stored. `0.4` documents migrate by adding empty lists. Schema `0.4` added net labels (on a pin or a free point) to nets; a label name
 is the net's identity for connectivity, so placing a label with an existing
@@ -124,8 +126,14 @@ every part kind works end to end before selecting heavyweight engines:
 - Simulation: modified nodal analysis with Newton iteration; ideal R/L/C and DC
   sources, switches as on/off resistances, Ebers-Moll BJTs and level-1 MOSFETs,
   backward-Euler transient with switch events. Reports name the engine and models.
-- Logic: a shared catalog (`Logic` in the domain) defines gate units and pinouts for
-  virtual gates and 74HC ICs. Analog analyses model outputs as 50 ohm drivers to
+  Op-amps are tanh-limited gain stages; when Newton converges with an op-amp in
+  its linear region the solver tries tying that output to the rail it leans
+  toward and keeps the saturated solution if it is self-consistent, so positive
+  feedback regenerates like a real amplifier. The 555 is a behavioural
+  comparator/latch element whose state is sampled once per time step.
+- Logic: a shared catalog (`Logic` in the domain) defines gate, flip-flop (D, JK,
+  T, rising or falling edge) and SR latch units and pinouts for virtual parts and
+  74HC ICs. Analog analyses model outputs as 50 ohm drivers to
   the IC supply with inputs thresholded at half supply. The `logic` analysis is
   event-driven with four levels (0/1/X/Z), inertial `propagationDelay`,
   unpowered ICs driving X, contention resolving to X, and switches/resistors

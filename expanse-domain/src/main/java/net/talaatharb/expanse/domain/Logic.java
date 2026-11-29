@@ -16,16 +16,27 @@ public final class Logic {
     public static final char UNKNOWN = 'X';
     public static final char FLOATING = 'Z';
 
-    public enum Function { AND, OR, NAND, NOR, XOR, NOT, DFF, CONSTANT, CLOCK }
+    public enum Function { AND, OR, NAND, NOR, XOR, NOT, DFF, JKFF, TFF, SRLATCH, CONSTANT, CLOCK }
 
     /**
-     * One gate or flip-flop inside a part. A D flip-flop takes inputs {@code D, CLK, PRE, CLR} (active-low preset
-     * and clear) and drives {@code Q, QN}.
+     * One gate, flip-flop or latch inside a part. Sequential units drive {@code Q, QN} and take:
+     * <ul>
+     *   <li>D flip-flop: {@code D, CLK} plus optional active-low {@code PRE, CLR};</li>
+     *   <li>JK flip-flop: {@code J, CLK, K} plus an optional active-low {@code CLR};</li>
+     *   <li>T flip-flop: {@code T, CLK} (toggles on the clock edge while T is high);</li>
+     *   <li>SR latch: {@code S, R}, level sensitive and active high; S = R = 1 drives both outputs low (NOR
+     *   latch) and leaves the stored state unknown.</li>
+     * </ul>
+     * Flip-flops capture on the rising clock edge unless {@code fallingEdge} is set.
      */
-    public record Unit(Function function, List<String> inputs, List<String> outputs) {
+    public record Unit(Function function, List<String> inputs, List<String> outputs, boolean fallingEdge) {
         public Unit {
             inputs = List.copyOf(inputs);
             outputs = List.copyOf(outputs);
+        }
+
+        public Unit(Function function, List<String> inputs, List<String> outputs) {
+            this(function, inputs, outputs, false);
         }
     }
 
@@ -76,6 +87,18 @@ public final class Logic {
         parts.put("logic-74hc74", new Part("logic-74hc74", List.of(
                 new Unit(Function.DFF, List.of("2", "3", "4", "1"), List.of("5", "6")),
                 new Unit(Function.DFF, List.of("12", "11", "10", "13"), List.of("9", "8"))), "14", "7"));
+        parts.put("logic-dff", new Part("logic-dff",
+                List.of(new Unit(Function.DFF, List.of("1", "2"), List.of("3", "4"))), null, null));
+        parts.put("logic-jkff", new Part("logic-jkff",
+                List.of(new Unit(Function.JKFF, List.of("1", "2", "3"), List.of("4", "5"))), null, null));
+        parts.put("logic-tff", new Part("logic-tff",
+                List.of(new Unit(Function.TFF, List.of("1", "2"), List.of("3", "4"))), null, null));
+        parts.put("logic-srlatch", new Part("logic-srlatch",
+                List.of(new Unit(Function.SRLATCH, List.of("1", "2"), List.of("3", "4"))), null, null));
+        // 74HC107: 1J 1QN 1Q 1K 2Q 2QN GND 2J 2CLK 2CLR 2K 1CLK 1CLR VCC, negative-edge triggered
+        parts.put("logic-74hc107", new Part("logic-74hc107", List.of(
+                new Unit(Function.JKFF, List.of("1", "12", "4", "13"), List.of("3", "2"), true),
+                new Unit(Function.JKFF, List.of("8", "9", "11", "10"), List.of("5", "6"), true)), "14", "7"));
         PARTS = java.util.Collections.unmodifiableMap(parts);
     }
 
@@ -121,8 +144,8 @@ public final class Logic {
     }
 
     /**
-     * Evaluates a unit. {@code memory} holds per-unit state for flip-flops as {@code [Q, previous CLK]} and is
-     * updated in place; flip-flops capture D only on a clean 0 → 1 clock edge.
+     * Evaluates a unit. {@code memory} holds per-unit state for flip-flops and latches as {@code [Q, previous CLK]}
+     * and is updated in place; flip-flops act only on a clean 0 → 1 (or, for falling-edge units, 1 → 0) clock edge.
      */
     public static char[] evaluate(Unit unit, char[] inputs, char[] memory) {
         char[] in = new char[inputs.length];
@@ -137,6 +160,9 @@ public final class Logic {
             case XOR -> new char[]{xor(in)};
             case NOT -> new char[]{not(in[0])};
             case DFF -> flipFlop(in, memory);
+            case JKFF -> jk(in, memory, unit.fallingEdge());
+            case TFF -> toggle(in, memory, unit.fallingEdge());
+            case SRLATCH -> latch(in, memory);
             case CONSTANT, CLOCK -> throw new IllegalArgumentException("Sources are driven by time, not inputs");
         };
     }
@@ -177,8 +203,8 @@ public final class Logic {
     private static char[] flipFlop(char[] in, char[] memory) {
         char d = in[0];
         char clk = in[1];
-        char preset = in[2];
-        char clear = in[3];
+        char preset = in.length > 2 ? in[2] : HIGH;
+        char clear = in.length > 3 ? in[3] : HIGH;
         char previousClock = memory[1];
         memory[1] = clk;
         if (preset == LOW && clear == LOW) {
@@ -192,6 +218,56 @@ public final class Logic {
             memory[0] = UNKNOWN;
         } else if (previousClock == LOW && clk == HIGH) {
             memory[0] = d;
+        }
+        return new char[]{memory[0], not(memory[0])};
+    }
+
+    /** Records the clock level and reports whether this evaluation sees the active edge. */
+    private static boolean edge(char[] memory, char clk, boolean falling) {
+        char previous = memory[1];
+        memory[1] = clk;
+        return falling ? previous == HIGH && clk == LOW : previous == LOW && clk == HIGH;
+    }
+
+    private static char[] jk(char[] in, char[] memory, boolean falling) {
+        char j = in[0];
+        char k = in[2];
+        char clear = in.length > 3 ? in[3] : HIGH;
+        boolean edge = edge(memory, in[1], falling);
+        if (clear == LOW) {
+            memory[0] = LOW;
+        } else if (clear != HIGH) {
+            memory[0] = UNKNOWN;
+        } else if (edge) {
+            memory[0] = j == LOW && k == LOW ? memory[0]
+                    : j == HIGH && k == LOW ? HIGH
+                    : j == LOW && k == HIGH ? LOW
+                    : j == HIGH && k == HIGH ? not(memory[0]) : UNKNOWN;
+        }
+        return new char[]{memory[0], not(memory[0])};
+    }
+
+    private static char[] toggle(char[] in, char[] memory, boolean falling) {
+        char t = in[0];
+        if (edge(memory, in[1], falling)) {
+            memory[0] = t == HIGH ? not(memory[0]) : t == LOW ? memory[0] : UNKNOWN;
+        }
+        return new char[]{memory[0], not(memory[0])};
+    }
+
+    private static char[] latch(char[] in, char[] memory) {
+        char set = in[0];
+        char reset = in[1];
+        if (set == HIGH && reset == HIGH) {
+            memory[0] = UNKNOWN;
+            return new char[]{LOW, LOW};
+        }
+        if (set == HIGH && reset == LOW) {
+            memory[0] = HIGH;
+        } else if (set == LOW && reset == HIGH) {
+            memory[0] = LOW;
+        } else if (set != LOW || reset != LOW) {
+            memory[0] = UNKNOWN;
         }
         return new char[]{memory[0], not(memory[0])};
     }

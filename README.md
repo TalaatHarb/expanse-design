@@ -28,7 +28,8 @@ One switched RLC circuit followed through every view of the workbench:
 
 Implemented for **resistors, capacitors, inductors, DC sources, power rails,
 ground, SPST switches, diodes, LEDs, op-amps, NPN/PNP BJTs, N/P-channel MOSFETs,
-logic gates/sources and sample 74HC ICs (00, 04, 08, 32, 86, 74)** across every layer:
+logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04, 08, 32, 86, 74,
+107) and the 555 timer** across every layer:
 
 - **Schematic**: palette placement, drag/rotate/delete, drawn wires with bends,
   tees and junction dots (saved in the project), net labels (pins with the same
@@ -43,23 +44,35 @@ logic gates/sources and sample 74HC ICs (00, 04, 08, 32, 86, 74)** across every 
 - **Simulation**: in-house MNA engine (DC operating point and transient with
   switch events); node voltages, pin currents, power and waveforms. Diodes and
   LEDs use a Shockley model (LED saturation current derived from its forward
-  voltage); op-amps have a tanh-limited open-loop gain to their supply rails. Logic parts
-  have behavioural analog models, and a separate event-driven four-state
-  (0/1/X/Z) logic analysis produces timing diagrams.
+  voltage); op-amps have a tanh-limited open-loop gain to their supply rails and
+  work in negative and positive feedback (amplifiers, integrators, log amps,
+  Schmitt triggers and relaxation oscillators, which regenerate to a rail instead
+  of resting on their unstable equilibrium). The 555 is a behavioural model
+  (CTRL divider, threshold/trigger comparators, reset, OUT and DIS switches).
+  Logic parts and flip-flops have behavioural analog models, and a separate
+  event-driven four-state (0/1/X/Z) logic analysis produces timing diagrams.
 - **PCB**: board outline and rules, footprint sync/placement, two-layer
   routing, vias, copper zones (pours) filled around foreign copper with
   clearance, a grid autorouter that uses both layers and vias, ratsnest,
-  shorts/clearance/outline DRC.
-- **Fabrication**: Gerber RS-274X (copper, mask, silkscreen, outline), Excellon
+  shorts/clearance/outline DRC. Copper, silkscreen, via and ratsnest layers can be
+  shown or hidden; traces move between layers one at a time or per net.
+- **Silkscreen text**: vector stroke-font text on the top or bottom silkscreen
+  (mirrored on the bottom), with height and rotation, plotted into the Gerbers.
+- **Sample projects**: six built-in, fully laid-out circuits (Basic RLC, BJT LED
+  switch, op-amp amplifier, logic half adder, 555 blinker with a JK divider,
+  light-activated alarm) are seeded
+  into an empty local store and can be created any time from *File > New from
+  sample...*, REST or MCP.
+- **Fabrication**: Gerber RS-274X (copper, mask, top/bottom silkscreen with text, outline), Excellon
   drill, BOM and pick-and-place CSV, from the desktop (File > Export fabrication
   files...), REST or MCP.
 - **SPICE**: export a netlist (`.op` deck with diode/BJT/MOSFET models, op-amps as
   controlled sources) and import R/C/L/V/D/Q/M netlists as a new laid-out project.
 - **3D**: parametric component bodies on the board (orthographic JavaFX 3D view with a camera rig after
   Oracle's sample application), collision/overhang checks, STL/OBJ overlay import.
-- **Persistence**: canonical JSON schema 0.5 (0.1-0.4 files migrate on open), H2 file
+- **Persistence**: canonical JSON schema 0.6 (0.1-0.5 files migrate on open), H2 file
   or PostgreSQL storage, atomic file save with `.bak`, revision conflict detection.
-- **MCP**: 40 policy-gated tools over stdio, including transactional change sets.
+- **MCP**: 45 policy-gated tools over stdio, including transactional change sets.
 
 All edits from the desktop, REST and MCP go through one transactional change-set
 engine: a batch of operations is previewed or applied as a single revision.
@@ -174,7 +187,13 @@ Override the data directory with `EXPANSE_DATA_DIR` or desktop
   (double-click or Enter finishes) and *Pour board* covers the whole board on the
   chosen net and layer. Select a trace, via or zone and press Del to delete it, or
   *Delete all traces* (traces and vias, confirmed, one revision) to start over.
-  *Board...* edits size, thickness and clearance. The DRC list highlights
+  *Board...* edits size, thickness and clearance. The *Layers* panel shows or
+  hides top/bottom copper, top/bottom silkscreen, vias and the ratsnest (hidden
+  objects cannot be picked); the active *Layer* is drawn on top. *Flip layer* (F)
+  moves the selected trace to the other side and *Move net to layer* moves every
+  trace of the chosen net to the active layer. The *Text* tool places silkscreen
+  text on the active layer's side; drag text to move it, double-click to edit
+  text/side/height/rotation, Del deletes it. The DRC list highlights
   offending objects. *File* has *Import/Export SPICE netlist...* and *Export
   fabrication files...* (Gerber, drill, BOM, pick-and-place into a folder).
 - **3D**: drag to orbit, scroll/right-drag to zoom, middle or Shift-drag to pan;
@@ -275,12 +294,12 @@ When the desktop generated the token, use the contents of
 binding. Tokens must contain at least 32 URL-safe characters. MCP stdout contains
 only protocol messages; logs go to stderr.
 
-The bridge exposes 20 read-only tools (projects, components, nets, library,
+The bridge exposes 21 read-only tools (projects, samples, components, nets, library,
 project parts, diagnostics, simulation, PCB board/analysis, 3D scene/checks,
-undo history, change preview, fabrication and SPICE export), 18 editing tools
-(`project.create`, `project.apply_changes`, placement, wiring, drawn wires, net
+undo history, change preview, fabrication and SPICE export), 22 editing tools
+(`project.create`, `project.create_from_sample`, `project.apply_changes`, placement, wiring, drawn wires, net
 labels, part definitions, properties, board sync/placement/routing, vias, zones,
-autorouting, SPICE import, undo/redo) and 2 destructive tools. Policy
+autorouting, trace layers, silkscreen text, SPICE import, undo/redo) and 2 destructive tools. Policy
 switches: `--expanse.mcp.allow-mutations=false` exposes only read tools;
 `--expanse.mcp.allow-destructive=true` additionally exposes deletes and lets
 `project.apply_changes` run destructive operations. Every tool carries MCP
@@ -290,7 +309,7 @@ read-only/destructive/idempotent hints. See [MCP and security](docs/architecture
 
 - [Architecture and decisions](docs/architecture/overview.md)
 - [Implementation roadmap and acceptance coverage](docs/implementation-roadmap.md)
-- [Project schema 0.5](schemas/project/0.5.schema.json),
+- [Project schema 0.6](schemas/project/0.6.schema.json),
   [all-parts fixture](fixtures/projects/all-parts.json), and the
   legacy [0.1](fixtures/projects/legacy/resistor-loop-0.1.json) and
   [0.2](fixtures/projects/legacy/logic-demo-0.2.json) fixtures used for migration tests
