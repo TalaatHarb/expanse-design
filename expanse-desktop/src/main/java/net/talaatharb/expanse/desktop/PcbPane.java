@@ -147,10 +147,16 @@ final class PcbPane {
         net.setPromptText("Net");
         net.setPrefWidth(110);
         net.setTooltip(new Tooltip("Net for new vias and zones"));
+        var artwork = new Button("Print artwork...");
+        artwork.setId("pcb-artwork");
+        artwork.setTooltip(new Tooltip("Print or save layers at 1:1 (mirrored/negative) for toner transfer or "
+                + "photoresist etching"));
+        artwork.setOnAction(e -> openArtwork());
         var toolbar = new javafx.scene.layout.FlowPane(6, 4, sync, autoroute, routeAll, board,
                 new Separator(Orientation.VERTICAL), routeTool, viaTool, zoneTool, textTool, new Label("Net"), net,
                 pour, new Separator(Orientation.VERTICAL), new Label("Layer"), layer, new Label("Width (mm)"), width,
-                flip, moveNet, deleteTrace, deleteAllTraces, rotate, fit);
+                flip, moveNet, deleteTrace, deleteAllTraces, rotate, fit, new Separator(Orientation.VERTICAL),
+                artwork);
         toolbar.setPadding(new Insets(4));
 
         canvas.setId("pcb-canvas");
@@ -1026,4 +1032,9 @@ final class PcbPane {
                 board.widthMm(),
                 board.heightMm()), 10, canvas.getHeight() - 10);
     }
+
+    ArtworkDialog openArtwork() {
+        return ArtworkDialog.open(canvas.getScene().getWindow(), workbench);
+    }
+
 }

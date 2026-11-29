@@ -56,7 +56,13 @@ final class SimulationPane {
         form.addRow(0, new Label("Analysis"), analysis);
         form.addRow(1, new Label("Stop time (s)"), stopTime);
         form.addRow(2, new Label("Time step (s)"), timeStep);
-        var controls = new VBox(8, form, zeroInitial, new Label("Switch events"), switchEvents, run,
+        var saveChart = new Button("Save chart image...");
+        saveChart.setId("save-chart");
+        saveChart.setMaxWidth(Double.MAX_VALUE);
+        saveChart.setTooltip(new Tooltip("Save the waveform or timing diagram as a PNG image"));
+        saveChart.setOnAction(e -> ImageExport.save(root.getScene().getWindow(), workbench, "Save chart image",
+                chartFileName(), this::chartImage));
+        var controls = new VBox(8, form, zeroInitial, new Label("Switch events"), switchEvents, run, saveChart,
                 new Separator(), new Label("Waveforms"), new ScrollPane(seriesChoices));
         controls.setPadding(new Insets(8));
         controls.setPrefWidth(280);
@@ -87,6 +93,19 @@ final class SimulationPane {
 
     Node node() {
         return root;
+    }
+
+    /** The visible waveform chart or timing diagram at twice the screen resolution, or {@code null} before a run. */
+    javafx.scene.image.WritableImage chartImage() {
+        if (report == null) {
+            return null;
+        }
+        return ImageExport.snapshot(results.getItems().getFirst(), 2);
+    }
+
+    private String chartFileName() {
+        Snapshot project = workbench.project();
+        return (project == null ? "chart" : project.name()) + "-" + (report == null ? "chart" : report.analysis());
     }
 
     void show(Snapshot snapshot) {

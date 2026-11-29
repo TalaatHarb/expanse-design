@@ -550,6 +550,25 @@ public final class ApiModels {
     public record SpiceView(UUID projectId, long revision, String netlist, List<String> warnings) {
     }
 
+    /**
+     * Printable 1:1 board artwork. layers: top-copper, bottom-copper, top-silk, bottom-silk, outline. mirror flips
+     * left-right (toner transfer of the top side), negative inverts ink inside the board (negative photoresist),
+     * drillHoles knocks out drill centres; marginMm defaults to 5.
+     */
+    public record ArtworkRequest(@NotNull @Size(min = 1, max = 5) List<@NotBlank String> layers, Boolean mirror,
+                                 Boolean negative, Boolean drillHoles, Double marginMm) {
+    }
+
+    /** Paper millimetres, origin top-left, Y down. kind rect: x/y top-left; circle: x/y centre, width = diameter. */
+    public record ArtworkShapeView(String kind, boolean clear, double xMm, double yMm, double widthMm,
+                                   double heightMm, List<PointView> points) {
+    }
+
+    public record ArtworkView(UUID projectId, long revision, List<String> layers, boolean mirror, boolean negative,
+                              double widthMm, double heightMm, double boardWidthMm, double boardHeightMm,
+                              List<ArtworkShapeView> shapes, String svg) {
+    }
+
     /** Name defaults to the netlist title line. */
     public record SpiceImport(@Size(max = 200) String name, @NotBlank @Size(max = 1_048_576) String netlist) {
     }

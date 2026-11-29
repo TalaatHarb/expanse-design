@@ -15,6 +15,7 @@ import net.talaatharb.expanse.dto.ApiModels.*;
 import net.talaatharb.expanse.library.ComponentLibrary;
 import net.talaatharb.expanse.pcb.BoardAnalyzer;
 import net.talaatharb.expanse.pcb.BoardEditor;
+import net.talaatharb.expanse.pcb.ArtworkRenderer;
 import net.talaatharb.expanse.pcb.FabricationExporter;
 import net.talaatharb.expanse.pcb.PcbGeometry;
 import net.talaatharb.expanse.schematic.SchematicEditor;
@@ -37,6 +38,7 @@ public final class ProjectService {
     private final BoardAnalyzer boardAnalyzer = new BoardAnalyzer();
     private final AssemblyBuilder assemblyBuilder = new AssemblyBuilder();
     private final FabricationExporter fabricationExporter = new FabricationExporter();
+    private final ArtworkRenderer artworkRenderer = new ArtworkRenderer();
     private final SpiceExporter spiceExporter = new SpiceExporter();
 
     public ProjectService(ProjectRepository repository, ProjectJson json, ComponentLibrary library,
@@ -232,6 +234,26 @@ public final class ProjectService {
                 boardAnalyzer.analyze(project).findings().stream().map(VIEWS::diagnostic).toList());
     }
 
+    public ArtworkView artwork(UUID id, ArtworkRequest request) {
+        Project project = repository.get(id);
+        ArtworkRenderer.Options options;
+        try {
+            options = new ArtworkRenderer.Options(request.layers(), Boolean.TRUE.equals(request.mirror()),
+                    Boolean.TRUE.equals(request.negative()), !Boolean.FALSE.equals(request.drillHoles()),
+                    request.marginMm() == null ? ArtworkRenderer.DEFAULT_MARGIN_MM : request.marginMm());
+        } catch (IllegalArgumentException e) {
+            throw new DesignException("ARTWORK_INVALID_REQUEST", e.getMessage());
+        }
+        var artwork = artworkRenderer.render(project, options);
+        LOG.info("action=pcb.export_artwork project={} revision={} layers={} shapes={} outcome=success", id,
+                project.revision(), options.layers(), artwork.shapes().size());
+        return new ArtworkView(id, project.revision(), options.layers(), options.mirror(), options.negative(),
+                artwork.widthMm(), artwork.heightMm(), artwork.boardWidthMm(), artwork.boardHeightMm(),
+                artwork.shapes().stream().map(s -> new ArtworkShapeView(s.kind(), s.clear(), s.xMm(), s.yMm(),
+                        s.widthMm(), s.heightMm(), s.points().stream().map(p -> new PointView(p[0], p[1])).toList()))
+                        .toList(), artwork.svg());
+    }
+
     public SpiceView exportSpice(UUID id) {
         Project project = repository.get(id);
         var export = spiceExporter.export(project);
@@ -371,6 +393,9 @@ public final class ProjectService {
                 new Capability("pcb.fabrication", true,
                         "Gerber RS-274X X2 copper, mask, silkscreen (with text) and outline layers, Excellon drill, "
                                 + "BOM and pick-and-place CSV"),
+                new Capability("pcb.artwork", true,
+                        "1:1 printable copper/silkscreen/outline artwork (SVG and shapes), mirrored or negative for "
+                                + "toner transfer and photoresist"),
                 new Capability("assembly3d", true, "Parametric bodies derived from the board; collision checks"),
                 new Capability("mcp.read", true, "Separate stdio MCP bridge using the same authenticated API"),
                 new Capability("mcp.mutate", true, "Preview/apply change sets; mutations configurable per bridge"));

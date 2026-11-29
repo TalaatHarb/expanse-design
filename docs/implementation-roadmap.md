@@ -178,6 +178,20 @@ without changing that user-authored plan.
   after edits. MCP `simulation.live_start/state/input/control/stop` (50 tools).
   Engine, service, Feign contract, MCP and GUI journey tests.
 
+## R0k: implemented image export and printable PCB artwork
+
+- [x] `ArtworkRenderer`: selected layers (top/bottom copper, top/bottom silk,
+  outline) as 1:1 primitives and SVG with mirror, negative, drill centre marks and
+  margin; REST `POST /api/v1/projects/{id}/artwork` (read tokens allowed), Feign,
+  capability `pcb.artwork`, MCP `pcb.export_artwork` (51 tools).
+- [x] Desktop artwork dialog with toner transfer / photoresist presets, live
+  preview, 1:1 vector printing (portrait or landscape, refuses to shrink), SVG
+  and DPI-tagged PNG export.
+- [x] PNG export of the full schematic, simulation charts/timing diagrams and the
+  live scope.
+- [x] Renderer unit test, Feign and MCP contract tests and a GUI journey that
+  checks the exported files.
+
 ## R0b: complete the foundation release gate
 
 1. Extend the GUI journeys to PCB routing and 3D (schematic journeys exist) and

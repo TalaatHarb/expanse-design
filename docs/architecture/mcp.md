@@ -19,7 +19,7 @@ annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
 
 | Kind | Tools |
 | --- | --- |
-| Read (21) | design.get_capabilities, project.list, project.list_samples, project.get_summary, project.get_snapshot, schematic.list_components, schematic.get_component, schematic.list_nets, schematic.get_net, library.search_components, parts.list, design.get_violations, simulation.run, pcb.get_board, pcb.get_analysis, assembly.get_scene, assembly.check, project.get_history, project.preview_changes, pcb.export_fabrication, simulation.export_spice |
+| Read (22) | design.get_capabilities, project.list, project.list_samples, project.get_summary, project.get_snapshot, schematic.list_components, schematic.get_component, schematic.list_nets, schematic.get_net, library.search_components, parts.list, design.get_violations, simulation.run, pcb.get_board, pcb.get_analysis, assembly.get_scene, assembly.check, project.get_history, project.preview_changes, pcb.export_fabrication, pcb.export_artwork, simulation.export_spice |
 | Live session (5) | simulation.live_start, simulation.live_state (read-only), simulation.live_input, simulation.live_control, simulation.live_stop |
 | Edit (22) | project.create, project.create_from_sample, project.apply_changes, schematic.place_component, schematic.move_component, schematic.connect_pins, schematic.set_properties, schematic.draw_wire, schematic.place_net_label, parts.define, pcb.sync_board, pcb.place_footprint, pcb.route, pcb.add_via, pcb.add_zone, pcb.autoroute, pcb.set_trace_layer, pcb.add_text, project.import_spice, project.undo, project.redo |
 | Destructive (2) | schematic.delete_component, project.delete |
@@ -58,7 +58,9 @@ undone or redone. `pcb.autoroute` routes unrouted connections (optionally only
 named nets) with traces and vias in one revision and lists what it could not
 route; zones are re-filled whenever the board is read. `pcb.export_fabrication`
 returns Gerber/Excellon/CSV file contents (`includeContent=false` for names and
-sizes only) plus DRC findings. `delete_via`/`delete_zone` are destructive
+sizes only) plus DRC findings. `pcb.export_artwork` renders chosen layers as a
+1:1 SVG for home etching (`mirror`, `negative`, `drillHoles`, `marginMm`) and
+returns the SVG with a shape count (`includeShapes=true` adds the primitives). `delete_via`/`delete_zone` are destructive
 operations available through `project.apply_changes`.
 `pcb.set_trace_layer` moves explicit traces or every trace of one net to `top`
 or `bottom`; `pcb.add_text` places silkscreen text (bottom text is mirrored).

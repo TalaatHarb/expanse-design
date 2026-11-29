@@ -13,8 +13,10 @@ import java.util.UUID;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
 import javafx.scene.Node;
+import javafx.scene.SnapshotParameters;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.image.WritableImage;
 import javafx.scene.control.*;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.MouseButton;
@@ -90,7 +92,10 @@ final class SchematicPane {
     private Snapshot project;
     private List<DefinitionView> library = List.of();
     private Map<UUID, NetView> netByPin = Map.of();
+    static final double MAX_EXPORT_PX = 6000;
+    static final double EXPORT_PX_PER_MM = 16;
     private double scale = 7;
+    private boolean exporting;
     private double offsetX = 80;
     private double offsetY = 80;
     private Tool tool = Tool.SELECT;
@@ -120,7 +125,7 @@ final class SchematicPane {
     SchematicPane(Workbench workbench) {
         this.workbench = workbench;
         live = new LiveController(workbench, this::liveChanged);
-        livePanel = new LivePanel(live);
+        livePanel = new LivePanel(live, this::saveScope);
         selectTool.setToggleGroup(toolGroup);
         placeTool.setToggleGroup(toolGroup);
         wireTool.setToggleGroup(toolGroup);
@@ -155,6 +160,10 @@ final class SchematicPane {
         });
         Button validate = new Button("Check (ERC)");
         validate.setOnAction(e -> validate());
+        Button image = new Button("Image...");
+        image.setId("schematic-export-image");
+        image.setTooltip(new Tooltip("Save the whole schematic as a PNG image"));
+        image.setOnAction(e -> exportImage());
         selectTool.setId("schematic-select");
         placeTool.setId("schematic-place");
         wireTool.setId("schematic-wire");
@@ -193,7 +202,7 @@ final class SchematicPane {
         });
         var toolbar = new HBox(6, selectTool, placeTool, wireTool, labelTool, new Separator(Orientation.VERTICAL),
                 rotate, delete,
-                fit, validate, new Separator(Orientation.VERTICAL), liveRun, livePause, liveStep, liveSpeed,
+                fit, validate, image, new Separator(Orientation.VERTICAL), liveRun, livePause, liveStep, liveSpeed,
                 new Separator(Orientation.VERTICAL), hint);
         toolbar.setPadding(new Insets(4));
         // The hint gives way first so tool buttons never truncate to "..."
@@ -1333,10 +1342,79 @@ final class SchematicPane {
     // ---- Rendering ----
 
     void redraw() {
-        GraphicsContext g = canvas.getGraphicsContext2D();
-        double width = canvas.getWidth();
-        double height = canvas.getHeight();
-        g.setFill(Color.web("#fbfbf8"));
+        render(canvas);
+    }
+
+    void exportImage() {
+        ImageExport.save(root.getScene().getWindow(), workbench, "Export schematic image", imageName("schematic"),
+                () -> exportImage(EXPORT_PX_PER_MM));
+    }
+
+    private void saveScope() {
+        ImageExport.save(root.getScene().getWindow(), workbench, "Save live scope image", imageName("scope"),
+                livePanel::scopeImage);
+    }
+
+    private String imageName(String suffix) {
+        return (project == null ? "expanse" : project.name()) + "-" + suffix;
+    }
+
+    /**
+     * The whole schematic on white without grid, selection or tool previews, at {@code pxPerMm} (reduced so neither
+     * side exceeds {@link #MAX_EXPORT_PX}); live state is included while a live session runs. {@code null} when empty.
+     */
+    WritableImage exportImage(double pxPerMm) {
+        if (project == null || project.components().isEmpty()) {
+            return null;
+        }
+        double minX = Double.MAX_VALUE, minY = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
+        for (ComponentView c : project.components()) {
+            double[] h = Symbols.halfExtents(c);
+            minX = Math.min(minX, c.xMm() - h[0]);
+            maxX = Math.max(maxX, c.xMm() + h[0]);
+            minY = Math.min(minY, c.yMm() - h[1]);
+            maxY = Math.max(maxY, c.yMm() + h[1]);
+        }
+        for (NetView net : project.nets()) {
+            for (WireView wire : net.wires()) {
+                for (PointView p : wire.points()) {
+                    minX = Math.min(minX, p.xMm());
+                    maxX = Math.max(maxX, p.xMm());
+                    minY = Math.min(minY, p.yMm());
+                    maxY = Math.max(maxY, p.yMm());
+                }
+            }
+        }
+        double margin = 10;
+        minX -= margin;
+        minY -= margin;
+        maxX += margin;
+        maxY += margin;
+        double s = Math.min(pxPerMm, MAX_EXPORT_PX / Math.max(maxX - minX, maxY - minY));
+        var target = new Canvas(Math.ceil((maxX - minX) * s), Math.ceil((maxY - minY) * s));
+        double savedScale = scale, savedX = offsetX, savedY = offsetY;
+        exporting = true;
+        try {
+            scale = s;
+            offsetX = -minX * s;
+            offsetY = -minY * s;
+            render(target);
+            var parameters = new SnapshotParameters();
+            parameters.setFill(Color.WHITE);
+            return target.snapshot(parameters, null);
+        } finally {
+            exporting = false;
+            scale = savedScale;
+            offsetX = savedX;
+            offsetY = savedY;
+        }
+    }
+
+    private void render(Canvas surface) {
+        GraphicsContext g = surface.getGraphicsContext2D();
+        double width = surface.getWidth();
+        double height = surface.getHeight();
+        g.setFill(exporting ? Color.WHITE : Color.web("#fbfbf8"));
         g.fillRect(0, 0, width, height);
         if (project == null) {
             g.setFill(Color.GRAY);
@@ -1344,7 +1422,7 @@ final class SchematicPane {
             return;
         }
         double step = Symbols.GRID * scale;
-        if (step >= 8) {
+        if (step >= 8 && !exporting) {
             g.setFill(Color.web("#d5d8dc"));
             double startX = offsetX % step;
             double startY = offsetY % step;
@@ -1359,7 +1437,7 @@ final class SchematicPane {
         var moving = new HashSet<UUID>();
         double ddx = 0;
         double ddy = 0;
-        if (dragging != null && dragMoved) {
+        if (dragging != null && dragMoved && !exporting) {
             movingComponents().forEach(c -> moving.add(c.id()));
             ddx = snap(mmX(mouseX) - dragDx) - dragging.xMm();
             ddy = snap(mmY(mouseY) - dragDy) - dragging.yMm();
@@ -1377,7 +1455,7 @@ final class SchematicPane {
         drawNets(g, positions);
         for (ComponentView component : components) {
             ComponentView c = live.active() ? liveView(component) : component;
-            boolean isSelected = selection.contains(c.id());
+            boolean isSelected = !exporting && selection.contains(c.id());
             g.save();
             g.translate(sx(c.xMm()), sy(c.yMm()));
             g.scale(scale, scale);
@@ -1408,6 +1486,9 @@ final class SchematicPane {
         drawLabels(g, positions, components);
         if (live.active()) {
             drawLive(g, components);
+        }
+        if (exporting) {
+            return;
         }
         if (rubberBand && dragMoved) {
             double x = Math.min(pressX, mouseX);
@@ -1467,7 +1548,7 @@ final class SchematicPane {
             g.setLineWidth(lineWidth);
             Color wire = wireColor(net);
             for (var entry : paths.entrySet()) {
-                g.setStroke(entry.getKey().equals(selectedWire) ? SELECTED : wire);
+                g.setStroke(!exporting && entry.getKey().equals(selectedWire) ? SELECTED : wire);
                 stroke(g, entry.getValue());
             }
             g.setStroke(wire);
@@ -1647,7 +1728,7 @@ final class SchematicPane {
                 double gap = 4;
                 double x = left ? ax - gap - width : ax + gap;
                 double y = ay - height / 2;
-                boolean isSelected = label.id().equals(selectedLabel);
+                boolean isSelected = !exporting && label.id().equals(selectedLabel);
                 double tip = height / 2;
                 double[] xs = left ? new double[] {x, x + width - tip, x + width, x + width - tip, x}
                         : new double[] {x, x + tip, x + width, x + width, x + tip};

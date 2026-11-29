@@ -49,7 +49,7 @@ public class SecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/v1/**").authenticated()
                         // Read-only computations that never persist anything.
                         .requestMatchers(HttpMethod.POST, "/api/v1/projects/*/changes/preview",
-                                "/api/v1/projects/*/simulations", "/api/v1/projects/*/live",
+                                "/api/v1/projects/*/simulations", "/api/v1/projects/*/live", "/api/v1/projects/*/artwork",
                                 "/api/v1/live/**").authenticated()
                         // Live sessions are transient and never touch the stored project.
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/live/*").authenticated()

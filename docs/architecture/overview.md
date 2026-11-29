@@ -141,6 +141,13 @@ every part kind works end to end before selecting heavyweight engines:
   `GET /api/v1/live/{id}?sinceEvent=&sinceSample=` like an MMO client and send
   inputs/controls as POSTs; polling keeps the server stateless towards clients
   and works through the same Feign connector, REST and MCP.
+- Printable artwork: `ArtworkRenderer` (expanse-pcb) turns the same pad, trace,
+  via, zone-fill, silkscreen and outline geometry used for Gerbers into paper
+  millimetre primitives (Y down, optionally mirrored, optionally negative with
+  clear copper) plus a 1:1 SVG. The desktop builds a JavaFX vector scene from the
+  primitives and prints it scaled by 72/25.4 points per millimetre, so printers
+  render it at their native resolution; PNG export rasterises the primitives at
+  the chosen DPI and stores it in the pHYs chunk.
 - Logic: a shared catalog (`Logic` in the domain) defines gate, flip-flop (D, JK,
   T, rising or falling edge) and SR latch units and pinouts for virtual parts and
   74HC ICs. Analog analyses model outputs as 50 ohm drivers to

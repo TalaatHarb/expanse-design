@@ -127,6 +127,16 @@ class ServerContractTest {
                 .contains("Divider_fab-F_Cu.gbr", "Divider_fab.drl", "Divider_fab-BOM.csv");
         assertThat(fabrication.findings()).noneMatch(f -> f.severity().equals("ERROR"));
 
+        var artwork = client.artwork(project.id(), new ArtworkRequest(List.of("top-copper", "outline"), true,
+                false, null, null));
+        assertThat(artwork.widthMm()).isEqualTo(90);
+        assertThat(artwork.layers()).containsExactly("top-copper", "outline");
+        assertThat(artwork.shapes()).anyMatch(ArtworkShapeView::clear).anyMatch(sh -> sh.kind().equals("line"));
+        assertThat(artwork.svg()).contains("viewBox=\"0 0 90 70\"");
+        assertThatThrownBy(() -> client.artwork(project.id(), new ArtworkRequest(List.of("inner"), null, null,
+                null, null))).isInstanceOfSatisfying(ConnectorException.class,
+                e -> assertThat(e.error().code()).isEqualTo("ARTWORK_INVALID_REQUEST"));
+
         var spice = client.exportSpice(project.id());
         assertThat(spice.netlist()).startsWith("Divider fab\n").contains("V1 VIN 0 DC 5\n", "R1 VIN MID 1k\n",
                 "R2 MID 0 1k\n").endsWith(".end\n");

@@ -54,7 +54,7 @@ class McpContractTest {
                         """);
                 JsonNode discovered = mapper.readTree(reads.submit(reader::readLine).get(10, TimeUnit.SECONDS));
                 JsonNode tools = discovered.path("result").path("tools");
-                assertThat(tools.size()).isEqualTo(26);
+                assertThat(tools.size()).isEqualTo(27);
                 for (JsonNode tool : tools) {
                     assertThat(tool.path("name").asText()).doesNotContain("place", "apply", "connect", "delete", "create");
                     boolean liveSession = tool.path("name").asText().startsWith("simulation.live_")
@@ -195,6 +195,30 @@ class McpContractTest {
         var stopped = call(mapper, tools, "simulation.live_stop", Map.of("sessionId", session.toString()));
         assertThat(stopped.path("data").path("stopped").asBoolean()).isTrue();
         verify(api).stopLive(session);
+    }
+
+    @Test
+    void artworkToolReturnsSvgSummaryAndRejectsUnknownLayers() throws Exception {
+        var mapper = JsonMapper.builder().build();
+        var api = mock(WorkbenchApi.class);
+        UUID project = UUID.fromString("00000000-0000-0000-0000-000000000004");
+        var view = new ArtworkView(project, 5, List.of("top-copper"), true, false, 90, 70, 80, 60,
+                List.of(new ArtworkShapeView("circle", false, 10, 10, 1, 1, List.of())), "<svg/>");
+        when(api.artwork(project, new ArtworkRequest(List.of("top-copper"), true, false, true, null)))
+                .thenReturn(view);
+        var tools = byName(new WorkbenchTools(api, mapper, McpPolicy.readOnly()).specifications());
+        assertThat(tools.get("pcb.export_artwork").tool().annotations().readOnlyHint()).isTrue();
+
+        var summary = call(mapper, tools, "pcb.export_artwork", Map.of("projectId", project.toString(),
+                "layers", List.of("top-copper"), "mirror", true));
+        assertThat(summary.path("data").path("svg").asText()).isEqualTo("<svg/>");
+        assertThat(summary.path("data").path("shapeCount").asInt()).isEqualTo(1);
+        assertThat(summary.path("data").has("shapes")).isFalse();
+        var full = call(mapper, tools, "pcb.export_artwork", Map.of("projectId", project.toString(),
+                "layers", List.of("top-copper"), "mirror", true, "includeShapes", true));
+        assertThat(full.path("data").path("shapes")).hasSize(1);
+        assertThat(call(mapper, tools, "pcb.export_artwork", Map.of("projectId", project.toString(),
+                "layers", List.of("inner-1"))).path("code").asText()).isEqualTo("INVALID_ARGUMENT");
     }
 
     @Test

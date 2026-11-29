@@ -51,6 +51,8 @@ public final class WorkbenchTools {
     private static final List<String> LIVE_INPUTS = List.of("toggle", "press", "release", "open", "close", "high",
             "low");
     private static final List<String> LIVE_CONTROLS = List.of("pause", "resume", "step", "speed");
+    private static final List<String> ARTWORK_LAYERS = List.of("top-copper", "bottom-copper", "top-silk",
+            "bottom-silk", "outline");
 
     private record Arg(String name, Map<String, Object> schema, boolean required) {
     }
@@ -184,6 +186,44 @@ public final class WorkbenchTools {
                             "files", fabrication.files().stream().map(f -> Map.of("name", f.name(), "mediaType",
                                     f.mediaType(), "bytes", f.content().length())).toList(),
                             "findings", fabrication.findings());
+                });
+        add(tools, "pcb.export_artwork", "Export printable PCB artwork",
+                "Render selected board layers (top-copper, bottom-copper, top-silk, bottom-silk, outline) as a 1:1 "
+                        + "SVG in millimetres for toner transfer or photoresist etching. mirror flips left-right (use it "
+                        + "for the top side in toner transfer), negative inverts the board area (negative resist), "
+                        + "drillHoles (default true) knocks out drill centres, marginMm defaults to 5. Set "
+                        + "includeShapes to true to also receive the primitive shapes in paper millimetres.",
+                Kind.READ, List.of(req("projectId", UUID_SCHEMA),
+                        req("layers", Map.of("type", "array", "minItems", 1, "maxItems", 5, "items",
+                                Map.of("type", "string", "enum", ARTWORK_LAYERS))),
+                        opt("mirror", Map.of("type", "boolean")), opt("negative", Map.of("type", "boolean")),
+                        opt("drillHoles", Map.of("type", "boolean")),
+                        opt("marginMm", Map.of("type", "number", "minimum", 0, "maximum", 50)),
+                        opt("includeShapes", Map.of("type", "boolean"))),
+                args -> {
+                    List<String> layers = args.strings("layers");
+                    layers.forEach(layer -> {
+                        if (!ARTWORK_LAYERS.contains(layer)) {
+                            throw new IllegalArgumentException("layers must contain only " + ARTWORK_LAYERS);
+                        }
+                    });
+                    var artwork = api.artwork(args.uuid("projectId"), new ArtworkRequest(layers,
+                            args.has("mirror") && args.bool("mirror"), args.has("negative") && args.bool("negative"),
+                            !args.has("drillHoles") || args.bool("drillHoles"), args.optionalNumber("marginMm")));
+                    if (args.has("includeShapes") && args.bool("includeShapes")) {
+                        return artwork;
+                    }
+                    var summary = new LinkedHashMap<String, Object>();
+                    summary.put("projectId", artwork.projectId());
+                    summary.put("revision", artwork.revision());
+                    summary.put("layers", artwork.layers());
+                    summary.put("mirror", artwork.mirror());
+                    summary.put("negative", artwork.negative());
+                    summary.put("widthMm", artwork.widthMm());
+                    summary.put("heightMm", artwork.heightMm());
+                    summary.put("shapeCount", artwork.shapes().size());
+                    summary.put("svg", artwork.svg());
+                    return summary;
                 });
         add(tools, "simulation.export_spice", "Export SPICE netlist",
                 "Write the analog circuit as a SPICE3/ngspice netlist (node 0 is ground) with warnings for parts "

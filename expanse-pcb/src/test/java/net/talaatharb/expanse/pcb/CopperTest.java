@@ -224,6 +224,57 @@ class CopperTest {
     }
 
     @Test
+    void artworkPrintsSelectedLayersAtOneToOneMirroredAndNegative() {
+        place("R1", "builtin.resistor");
+        place("R2", "builtin.resistor");
+        connect("A", "R1.1", "R2.1");
+        project = board.syncFromSchematic(project);
+        project = board.route(project, UUID.randomUUID(), pin("R1", "1"), pin("R2", "1"), "bottom", 0.5);
+        project = board.addText(project, new Design.BoardText(UUID.randomUUID(), "TOP", "top", 40, 50, 2, 0));
+        var renderer = new ArtworkRenderer();
+        var r1 = pad("R1", "1");
+        int padCount = PcbGeometry.pads(project).size();
+
+        var plain = renderer.render(project, new ArtworkRenderer.Options(List.of("bottom-copper"), false, false,
+                true, 5));
+        assertThat(plain.widthMm()).isEqualTo(90);
+        assertThat(plain.heightMm()).isEqualTo(70);
+        assertThat(plain.shapes()).filteredOn(s -> s.kind().equals("line")).singleElement()
+                .satisfies(s -> assertThat(s.widthMm()).isEqualTo(0.5));
+        assertThat(plain.shapes()).filteredOn(s -> s.kind().equals("rect")).hasSize(padCount)
+                .anySatisfy(s -> {
+                    assertThat(s.xMm() + s.widthMm() / 2).isCloseTo(5 + r1.xMm(), within(1e-9));
+                    assertThat(s.yMm() + s.heightMm() / 2).isCloseTo(5 + 60 - r1.yMm(), within(1e-9));
+                });
+        assertThat(plain.shapes()).filteredOn(ArtworkRenderer.Shape::clear).hasSize(padCount)
+                .allSatisfy(s -> assertThat(s.kind()).isEqualTo("circle"));
+        assertThat(plain.svg()).startsWith("<?xml").contains("width=\"90mm\" height=\"70mm\"",
+                "viewBox=\"0 0 90 70\"", "stroke-width=\"0.5\"").endsWith("</svg>\n");
+
+        var mirrored = renderer.render(project, new ArtworkRenderer.Options(List.of("bottom-copper"), true, true,
+                false, 0));
+        assertThat(mirrored.shapes().getFirst()).satisfies(s -> {
+            assertThat(s.kind()).isEqualTo("rect");
+            assertThat(s.clear()).isFalse();
+            assertThat(s.widthMm()).isEqualTo(80);
+        });
+        assertThat(mirrored.shapes().subList(1, mirrored.shapes().size())).allSatisfy(s ->
+                assertThat(s.clear()).isTrue());
+        assertThat(mirrored.shapes()).anySatisfy(s -> assertThat(s.xMm() + s.widthMm() / 2)
+                .isCloseTo(80 - r1.xMm(), within(1e-9)));
+
+        var silk = renderer.render(project, new ArtworkRenderer.Options(List.of("top-silk", "outline"), false,
+                false, true, 2));
+        assertThat(silk.shapes()).isNotEmpty().allSatisfy(s -> assertThat(s.kind()).isEqualTo("line"));
+        assertThat(silk.shapes().getLast().points()).hasSize(5);
+
+        assertThatThrownBy(() -> new ArtworkRenderer.Options(List.of("inner-1"), false, false, false, 5))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("inner-1");
+        assertThatThrownBy(() -> new ArtworkRenderer.Options(List.of(), false, false, false, 5))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void strokeFontCentresRotatesAndMirrorsEveryPrintableCharacter() {
         StringBuilder all = new StringBuilder();
         for (char c = 32; c < 127; c++) {

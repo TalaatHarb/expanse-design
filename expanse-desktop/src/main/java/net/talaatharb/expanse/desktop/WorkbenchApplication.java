@@ -1,6 +1,5 @@
 package net.talaatharb.expanse.desktop;
 
-import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -30,7 +29,6 @@ import javafx.scene.shape.Circle;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.util.Duration;
-import javax.imageio.ImageIO;
 import net.talaatharb.expanse.api.WorkbenchApi;
 import net.talaatharb.expanse.connector.ConnectorException;
 import net.talaatharb.expanse.connector.WorkbenchClient;
@@ -364,8 +362,21 @@ public final class WorkbenchApplication extends Application implements Workbench
         var importSpice = item("Import SPICE netlist...", null, this::importSpice);
         var exportSpice = item("Export SPICE netlist...", null, this::exportSpice);
         var exportFabrication = item("Export fabrication files...", null, this::exportFabrication);
+        var artwork = item("Print PCB artwork...", "Shortcut+P", () -> {
+            if (current != null) {
+                pcb.openArtwork();
+            }
+        });
+        var schematicImage = item("Export schematic image...", null, () -> {
+            if (current != null) {
+                schematic.exportImage();
+            }
+        });
+        var chartImage = item("Export chart image...", null, () -> ImageExport.save(stage, this,
+                "Save chart image", current == null ? "chart" : current.name() + "-chart", simulation::chartImage));
         var file = new Menu("File", null, newProject, fromSample, open, openServer, new SeparatorMenuItem(), save, saveAs,
-                new SeparatorMenuItem(), importSpice, exportSpice, exportFabrication, new SeparatorMenuItem(), reload, close, new SeparatorMenuItem(), settings, new SeparatorMenuItem(), exit);
+                new SeparatorMenuItem(), importSpice, exportSpice, exportFabrication, schematicImage, chartImage,
+                artwork, new SeparatorMenuItem(), reload, close, new SeparatorMenuItem(), settings, new SeparatorMenuItem(), exit);
 
         var cut = item("Cut", "Shortcut+X", () -> clipboard(TextInputControl::cut, schematic::cut));
         var copy = item("Copy", "Shortcut+C", () -> clipboard(TextInputControl::copy, schematic::copy));
@@ -1048,7 +1059,7 @@ public final class WorkbenchApplication extends Application implements Workbench
             try {
                 Files.createDirectories(directory);
                 WritableImage image = root.snapshot(null, null);
-                write(image, directory.resolve((index + 1) + "-" + tabs.getTabs().get(index).getText().toLowerCase()
+                ImageExport.writePng(image, directory.resolve((index + 1) + "-" + tabs.getTabs().get(index).getText().toLowerCase()
                         + ".png"));
             } catch (IOException ex) {
                 System.err.println("Capture failed: " + ex.getMessage());
@@ -1056,19 +1067,6 @@ public final class WorkbenchApplication extends Application implements Workbench
             captureTab(directory, index + 1);
         });
         settle.play();
-    }
-
-    private static void write(WritableImage image, Path target) throws IOException {
-        int width = (int) image.getWidth();
-        int height = (int) image.getHeight();
-        var buffered = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-        var reader = image.getPixelReader();
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                buffered.setRGB(x, y, reader.getArgb(x, y));
-            }
-        }
-        ImageIO.write(buffered, "png", target.toFile());
     }
 
     @Override

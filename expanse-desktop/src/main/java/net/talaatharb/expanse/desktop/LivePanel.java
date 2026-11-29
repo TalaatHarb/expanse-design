@@ -33,8 +33,12 @@ final class LivePanel {
     private final Label header = new Label();
     private final SplitPane root;
 
-    LivePanel(LiveController live) {
+    LivePanel(LiveController live, Runnable saveScope) {
         this.live = live;
+        var save = new javafx.scene.control.MenuItem("Save scope image...");
+        save.setOnAction(e -> saveScope.run());
+        var menu = new javafx.scene.control.ContextMenu(save);
+        scope.setOnContextMenuRequested(e -> menu.show(scope, e.getScreenX(), e.getScreenY()));
         var holder = new Pane(scope);
         holder.setMinSize(100, 60);
         scope.widthProperty().bind(holder.widthProperty());
@@ -92,6 +96,10 @@ final class LivePanel {
     }
 
     /** One lane per trace, each auto-scaled, over the buffered time window. */
+    javafx.scene.image.WritableImage scopeImage() {
+        return ImageExport.snapshot(scope, 1);
+    }
+
     private void drawScope() {
         GraphicsContext g = scope.getGraphicsContext2D();
         double width = scope.getWidth();

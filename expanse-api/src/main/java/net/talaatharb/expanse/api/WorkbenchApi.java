@@ -83,6 +83,9 @@ public interface WorkbenchApi {
     @GetMapping("/api/v1/projects/{id}/fabrication")
     FabricationView fabrication(@PathVariable("id") UUID id);
 
+    @PostMapping("/api/v1/projects/{id}/artwork")
+    ArtworkView artwork(@PathVariable("id") UUID id, @Valid @RequestBody ArtworkRequest request);
+
     @GetMapping("/api/v1/projects/{id}/spice")
     SpiceView exportSpice(@PathVariable("id") UUID id);
 

@@ -75,13 +75,21 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
 - **Fabrication**: Gerber RS-274X (copper, mask, top/bottom silkscreen with text, outline), Excellon
   drill, BOM and pick-and-place CSV, from the desktop (File > Export fabrication
   files...), REST or MCP.
+- **Home etching artwork**: print selected layers (top/bottom copper, silkscreen,
+  outline) at exact 1:1 scale, mirrored and/or negative, with drill centre marks,
+  for toner transfer or positive/negative photoresist. The same artwork can be saved as
+  millimetre SVG or as PNG at 300/600/1200 DPI (resolution embedded), and is available over
+  REST (`POST /api/v1/projects/{id}/artwork`) and MCP (`pcb.export_artwork`).
+- **Image export**: the whole schematic (white background, no grid/selection, live
+  state included while running), simulation waveforms/timing diagrams and the live
+  scope can be saved as PNG.
 - **SPICE**: export a netlist (`.op` deck with diode/BJT/MOSFET models, op-amps as
   controlled sources) and import R/C/L/V/D/Q/M netlists as a new laid-out project.
 - **3D**: parametric component bodies on the board (orthographic JavaFX 3D view with a camera rig after
   Oracle's sample application), collision/overhang checks, STL/OBJ overlay import.
 - **Persistence**: canonical JSON schema 0.6 (0.1-0.5 files migrate on open), H2 file
   or PostgreSQL storage, atomic file save with `.bak`, revision conflict detection.
-- **MCP**: 50 policy-gated tools over stdio, including transactional change sets
+- **MCP**: 51 policy-gated tools over stdio, including transactional change sets
   and live simulation sessions.
 
 All edits from the desktop, REST and MCP go through one transactional change-set
@@ -206,6 +214,15 @@ Override the data directory with `EXPANSE_DATA_DIR` or desktop
   text/side/height/rotation, Del deletes it. The DRC list highlights
   offending objects. *File* has *Import/Export SPICE netlist...* and *Export
   fabrication files...* (Gerber, drill, BOM, pick-and-place into a folder).
+  *Print artwork...* (toolbar or File > Print PCB artwork..., Ctrl+P) opens a 1:1
+  preview with presets: toner transfer / positive resist (top mirrored, bottom as
+  seen from the top), negative resist, silkscreen transfer and a full board view.
+  Print at 100% (no fit-to-page) and check the size with a ruler; *Save SVG...* and
+  *Save PNG...* write the same artwork.
+- **Images**: *Image...* in the schematic toolbar (or File > Export schematic
+  image...) saves the full schematic as PNG; *Save chart image...* in the
+  simulation tab (or File > Export chart image...) saves the waveform or timing
+  diagram; right-click the live scope to save it.
 - **3D**: drag to orbit, scroll/right-drag to zoom, middle or Shift-drag to pan;
   Z resets, T is top view, X toggles axes, W toggles wireframe. *Import model...*
   overlays an STL or OBJ (millimetres, Z up) for visual reference only.
@@ -304,9 +321,9 @@ When the desktop generated the token, use the contents of
 binding. Tokens must contain at least 32 URL-safe characters. MCP stdout contains
 only protocol messages; logs go to stderr.
 
-The bridge exposes 21 read-only tools (projects, samples, components, nets, library,
+The bridge exposes 22 read-only tools (projects, samples, components, nets, library,
 project parts, diagnostics, simulation, PCB board/analysis, 3D scene/checks,
-undo history, change preview, fabrication and SPICE export), 5 live simulation
+undo history, change preview, fabrication, printable artwork and SPICE export), 5 live simulation
 tools (`simulation.live_start`, `live_state`, `live_input`, `live_control`,
 `live_stop`; available in every policy because they never modify the design), 22 editing tools
 (`project.create`, `project.create_from_sample`, `project.apply_changes`, placement, wiring, drawn wires, net

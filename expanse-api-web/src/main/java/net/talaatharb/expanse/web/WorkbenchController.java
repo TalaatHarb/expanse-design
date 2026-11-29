@@ -113,6 +113,11 @@ public final class WorkbenchController implements WorkbenchApi {
     }
 
     @Override
+    public ArtworkView artwork(UUID id, ArtworkRequest request) {
+        return service.artwork(id, request);
+    }
+
+    @Override
     public SpiceView exportSpice(UUID id) {
         return service.exportSpice(id);
     }

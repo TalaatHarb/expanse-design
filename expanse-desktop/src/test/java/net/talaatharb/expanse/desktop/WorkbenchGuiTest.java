@@ -351,6 +351,73 @@ class WorkbenchGuiTest extends FxRobot {
         assertThat(lookup("#live-panel").tryQuery()).isEmpty();
     }
 
+    @Test
+    void exportSchematicAndChartImagesAndPrintableArtwork() throws Exception {
+        menuItem("New from sample...");
+        if (lookup(button("Don't save")).tryQuery().isPresent()) {
+            clickButton("Don't save");
+        }
+        settle();
+        WaitForAsyncUtils.waitFor(10, TimeUnit.SECONDS, () -> lookup(".dialog-pane .combo-box").tryQuery().isPresent());
+        interact(() -> lookup(".dialog-pane .combo-box").queryComboBox().getSelectionModel().select("BJT LED switch"));
+        clickButton("OK");
+        settle();
+
+        Path schematicPng = temp.resolve("schematic.png");
+        WorkbenchApplication.fileDialog = save -> schematicPng.toFile();
+        clickOn("#schematic-export-image");
+        settle();
+        var schematicImage = javax.imageio.ImageIO.read(schematicPng.toFile());
+        assertThat(schematicImage.getWidth()).isGreaterThan(400);
+        assertThat(schematicImage.getRGB(0, 0)).isEqualTo(0xffffffff);
+        assertThat(status()).startsWith("Saved image schematic.png");
+
+        push(KeyCode.F9);
+        settle();
+        Path chartPng = temp.resolve("chart.png");
+        WorkbenchApplication.fileDialog = save -> chartPng.toFile();
+        clickOn("#save-chart");
+        settle();
+        assertThat(javax.imageio.ImageIO.read(chartPng.toFile()).getWidth()).isGreaterThan(200);
+
+        interact(() -> lookup(".tab-pane").queryAs(TabPane.class).getSelectionModel().select(2));
+        clickOn("#pcb-artwork");
+        settle();
+        WaitForAsyncUtils.waitFor(10, TimeUnit.SECONDS, () -> lookup("#artwork-preview").tryQuery().isPresent());
+        assertThat(lookup("#artwork-mirror").queryAs(javafx.scene.control.CheckBox.class).isSelected()).isTrue();
+        assertThat(lookup("#artwork-top-copper").queryAs(javafx.scene.control.CheckBox.class).isSelected()).isTrue();
+        clickOn("#artwork-negative");
+        settle();
+        Path svg = temp.resolve("artwork.svg");
+        WorkbenchApplication.fileDialog = save -> svg.toFile();
+        clickOn("#artwork-save-svg");
+        settle();
+        var board = project().board();
+        assertThat(Files.readString(svg)).contains("<rect x=\"5\" y=\"5\" width=\"" + fmt(board.widthMm())
+                + "\" height=\"" + fmt(board.heightMm()) + "\" fill=\"#000\"/>", "stroke=\"#fff\"");
+
+        Path png = temp.resolve("artwork.png");
+        WorkbenchApplication.fileDialog = save -> png.toFile();
+        interact(() -> lookup("#artwork-dpi").queryComboBox().getSelectionModel().select(Integer.valueOf(300)));
+        clickOn("#artwork-save-png");
+        settle();
+        try (var input = javax.imageio.ImageIO.createImageInputStream(png.toFile())) {
+            var reader = javax.imageio.ImageIO.getImageReaders(input).next();
+            reader.setInput(input);
+            assertThat(reader.getWidth(0)).isEqualTo((int) Math.ceil((board.widthMm() + 10) * 300 / 25.4));
+            var tree = (org.w3c.dom.Element) reader.getImageMetadata(0).getAsTree("javax_imageio_png_1.0");
+            var physical = (org.w3c.dom.Element) tree.getElementsByTagName("pHYs").item(0);
+            assertThat(physical.getAttribute("pixelsPerUnitXAxis")).isEqualTo("11811");
+            reader.dispose();
+        }
+        interact(() -> ((javafx.stage.Stage) lookup("#artwork-dialog").query().getScene().getWindow()).close());
+        interact(() -> lookup(".tab-pane").queryAs(TabPane.class).getSelectionModel().select(0));
+    }
+
+    private static String fmt(double mm) {
+        return mm == Math.rint(mm) ? Long.toString((long) mm) : Double.toString(mm);
+    }
+
     private static net.talaatharb.expanse.dto.ApiModels.LivePartView livePart(String reference) throws Exception {
         return fx(() -> app.schematicView().live().part(reference));
     }
