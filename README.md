@@ -5,24 +5,31 @@ bridge that lets AI agents inspect and edit designs. The
 [product plan](project-plan.md) remains the long-term specification; this is an
 early but end-to-end slice.
 
-One switched RLC circuit followed through every view of the workbench:
+The built-in *555 blinker with JK divider* sample (*File > New from sample...*)
+followed through every view of the workbench:
 
 <table>
   <tr>
-    <td width="50%"><a href="img/Schematic.PNG"><img src="img/Schematic.PNG" alt="Schematic editor with a switched RLC circuit, the parts palette and the property panel"></a></td>
-    <td width="50%"><a href="img/Simulation.PNG"><img src="img/Simulation.PNG" alt="Transient simulation plotting the capacitor charging curve with node voltages, pin currents and power"></a></td>
+    <td width="50%"><a href="img/Schematic.PNG"><img src="img/Schematic.PNG" alt="Schematic of the 555 blinker driving a 74HC107 JK divider and two LEDs, with the parts palette and property panel"></a></td>
+    <td width="50%"><a href="img/Simulation.PNG"><img src="img/Simulation.PNG" alt="Transient simulation of the 555 blinker: timing capacitor charging curve, control and output voltages and a table of node voltages, power and currents"></a></td>
   </tr>
   <tr>
     <td align="center"><b>Schematic</b>: place parts, wire pins, edit values, run ERC</td>
     <td align="center"><b>Simulation</b>: DC operating point, transient and logic analyses</td>
   </tr>
   <tr>
-    <td width="50%"><a href="img/PCB.PNG"><img src="img/PCB.PNG" alt="PCB editor with placed footprints, routed top-layer traces and a clean design rule check"></a></td>
-    <td width="50%"><a href="img/Model3D.PNG"><img src="img/Model3D.PNG" alt="Orthographic 3D view of the assembled board with component bodies and traces"></a></td>
+    <td width="50%"><a href="img/PCB.PNG"><img src="img/PCB.PNG" alt="Two-layer PCB of the 555 blinker with silkscreen component outlines, top and mirrored bottom silkscreen text, layer toggles and a clean design rule check"></a></td>
+    <td width="50%"><a href="img/Model3D.PNG"><img src="img/Model3D.PNG" alt="Orthographic 3D view of the assembled 555 blinker board with resistor, capacitor, LED and DIP bodies and traces"></a></td>
   </tr>
   <tr>
-    <td align="center"><b>PCB</b>: sync footprints, route traces, DRC</td>
-    <td align="center"><b>3D</b>: assembled board with mechanical checks</td>
+    <td align="center"><b>PCB</b>: layers, autoroute, silkscreen, DRC, fabrication and exchange exports</td>
+    <td align="center"><b>3D</b>: assembled board, mechanical checks, STL/OBJ and PNG export</td>
+  </tr>
+  <tr>
+    <td colspan="2"><a href="img/LiveSimulation.PNG"><img src="img/LiveSimulation.PNG" alt="Live simulation of the 555 blinker: the red LED glows on the schematic, net voltages are annotated, a scrolling scope shows the 555 output and the halved JK output, and an event log lists LED current changes"></a></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><b>Live simulation</b>: press play to watch LEDs, probes and net voltages update in real time, with a scrolling scope and an event log; click switches and push buttons to interact</td>
   </tr>
 </table>
 
