@@ -20,7 +20,7 @@ class SampleProjectsTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"basic-rlc", "bjt-led-switch", "opamp-amplifier", "logic-half-adder", "timer-555-blinker",
-            "light-alarm"})
+            "live-interactive", "light-alarm"})
     void everySampleIsAValidRoutedBoardWithSilkscreen(String id) {
         Snapshot sample = service.createFromSample(id);
 
@@ -88,7 +88,7 @@ class SampleProjectsTest {
 
     @Test
     void seedingOnlyHappensOnAnEmptyStoreAndUnknownSamplesFail() {
-        assertThat(service.seedSamples()).isEqualTo(6);
+        assertThat(service.seedSamples()).isEqualTo(7);
         assertThat(service.list(0, 100)).extracting(Summary::name).containsExactlyInAnyOrderElementsOf(
                 service.samples().stream().map(SampleView::name).toList());
         assertThat(service.seedSamples()).isZero();

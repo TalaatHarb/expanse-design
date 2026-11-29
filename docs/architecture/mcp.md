@@ -20,6 +20,7 @@ annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
 | Kind | Tools |
 | --- | --- |
 | Read (21) | design.get_capabilities, project.list, project.list_samples, project.get_summary, project.get_snapshot, schematic.list_components, schematic.get_component, schematic.list_nets, schematic.get_net, library.search_components, parts.list, design.get_violations, simulation.run, pcb.get_board, pcb.get_analysis, assembly.get_scene, assembly.check, project.get_history, project.preview_changes, pcb.export_fabrication, simulation.export_spice |
+| Live session (5) | simulation.live_start, simulation.live_state (read-only), simulation.live_input, simulation.live_control, simulation.live_stop |
 | Edit (22) | project.create, project.create_from_sample, project.apply_changes, schematic.place_component, schematic.move_component, schematic.connect_pins, schematic.set_properties, schematic.draw_wire, schematic.place_net_label, parts.define, pcb.sync_board, pcb.place_footprint, pcb.route, pcb.add_via, pcb.add_zone, pcb.autoroute, pcb.set_trace_layer, pcb.add_text, project.import_spice, project.undo, project.redo |
 | Destructive (2) | schematic.delete_component, project.delete |
 
@@ -32,7 +33,12 @@ requires `expectedRevision`; a stale revision fails with `REVISION_CONFLICT` and
 nothing is applied. Change results omit the full snapshot unless
 `includeSnapshot` is true; `simulation.run` (`op`, `transient` or `logic`)
 down-samples waveforms and truncates logic transition lists (`maxPoints`,
-default 200), naming truncated nets in the warnings. Project-derived responses include the source revision. Errors use
+default 200), naming truncated nets in the warnings. Live tools work on
+server-side sessions (`/api/v1/live`), are exposed in every policy because they
+never change the stored design (only `live_state` is `readOnlyHint`), and
+`simulation.live_state` thins samples to `maxSamples` (default 50). For
+reproducible experiments an agent starts paused, applies inputs and advances
+with `live_control action=step`. Project-derived responses include the source revision. Errors use
 `isError` with stable codes: `POLICY_DENIED`, `INVALID_ARGUMENT`,
 `SERVER_UNAVAILABLE`, or the server's API error code.
 Wires are drawing objects: `schematic.draw_wire` (and the `draw_wire` operation)

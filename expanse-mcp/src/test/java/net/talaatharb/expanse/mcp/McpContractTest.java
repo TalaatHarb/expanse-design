@@ -54,10 +54,14 @@ class McpContractTest {
                         """);
                 JsonNode discovered = mapper.readTree(reads.submit(reader::readLine).get(10, TimeUnit.SECONDS));
                 JsonNode tools = discovered.path("result").path("tools");
-                assertThat(tools.size()).isEqualTo(21);
+                assertThat(tools.size()).isEqualTo(26);
                 for (JsonNode tool : tools) {
                     assertThat(tool.path("name").asText()).doesNotContain("place", "apply", "connect", "delete", "create");
-                    assertThat(tool.path("annotations").path("readOnlyHint").asBoolean()).as(tool.toString()).isTrue();
+                    boolean liveSession = tool.path("name").asText().startsWith("simulation.live_")
+                            && !tool.path("name").asText().equals("simulation.live_state");
+                    assertThat(tool.path("annotations").path("readOnlyHint").asBoolean()).as(tool.toString())
+                            .isEqualTo(!liveSession);
+                    assertThat(tool.path("annotations").path("destructiveHint").asBoolean()).isFalse();
                     assertThat(tool.path("inputSchema").path("additionalProperties").asBoolean()).isFalse();
                 }
                 send(clientWrite, """
@@ -154,6 +158,43 @@ class McpContractTest {
         var full = byName(new WorkbenchTools(api, mapper, McpPolicy.full()).specifications());
         assertThat(full).containsKeys("project.delete", "schematic.delete_component");
         assertThat(full.get("project.delete").tool().annotations().destructiveHint()).isTrue();
+    }
+
+    @Test
+    void liveSimulationToolsDriveSessionsAndThinSamples() throws Exception {
+        var mapper = JsonMapper.builder().build();
+        var api = mock(WorkbenchApi.class);
+        UUID project = UUID.fromString("00000000-0000-0000-0000-000000000003");
+        UUID session = UUID.fromString("00000000-0000-0000-0000-0000000000bb");
+        var samples = java.util.stream.LongStream.rangeClosed(1, 100)
+                .mapToObj(i -> new LiveSampleView(i, i * 1e-4, List.of(1.0 * i))).toList();
+        var frame = new LiveFrame(session, project, 2, "paused", null, 0.01, 1e-5, 0.01, 1000, false, 3, 100,
+                Map.of("VCC", 5.0), Map.of("D1", new LivePartView("D1", "led", true, 0.68, "13.6mA")), List.of(),
+                List.of(new LiveEventView(3, 0.004, "B1", "input", "B1 pressed")), List.of("PI"), samples, List.of());
+        when(api.startLive(project, new LiveStart(null, null, null, true))).thenReturn(frame);
+        when(api.liveInput(session, new LiveInput("B1", "press"))).thenReturn(frame);
+        when(api.liveControl(session, new LiveControl("step", null, 1e-3))).thenReturn(frame);
+        when(api.liveFrame(session, 2, 50)).thenReturn(frame);
+        var tools = byName(new WorkbenchTools(api, mapper, McpPolicy.readOnly()).specifications());
+
+        var started = call(mapper, tools, "simulation.live_start", Map.of("projectId", project.toString(),
+                "paused", true));
+        assertThat(started.path("data").path("sessionId").asText()).isEqualTo(session.toString());
+        assertThat(started.path("data").path("samples")).isEmpty();
+        call(mapper, tools, "simulation.live_input", Map.of("sessionId", session.toString(), "reference", "B1",
+                "action", "press"));
+        call(mapper, tools, "simulation.live_control", Map.of("sessionId", session.toString(), "action", "step",
+                "stepS", 1e-3));
+        var state = call(mapper, tools, "simulation.live_state", Map.of("sessionId", session.toString(),
+                "sinceEvent", 2, "sinceSample", 50, "maxSamples", 10));
+        assertThat(state.path("data").path("parts").path("D1").path("active").asBoolean()).isTrue();
+        assertThat(state.path("data").path("samples")).hasSize(10);
+        assertThat(state.path("data").path("samples").get(9).path("seq").asLong()).isEqualTo(100);
+        assertThat(call(mapper, tools, "simulation.live_input", Map.of("sessionId", session.toString(),
+                "reference", "B1", "action", "smash")).path("code").asText()).isEqualTo("INVALID_ARGUMENT");
+        var stopped = call(mapper, tools, "simulation.live_stop", Map.of("sessionId", session.toString()));
+        assertThat(stopped.path("data").path("stopped").asBoolean()).isTrue();
+        verify(api).stopLive(session);
     }
 
     @Test

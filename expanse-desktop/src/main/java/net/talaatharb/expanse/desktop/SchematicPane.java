@@ -108,9 +108,19 @@ final class SchematicPane {
     private boolean panning;
     private ContextMenu menu;
     private UUID fittedProject;
+    private final LiveController live;
+    private final LivePanel livePanel;
+    private final Button liveRun = new Button("\u25b6 Run live");
+    private final Button livePause = new Button("\u23f8 Pause");
+    private final Button liveStep = new Button("Step");
+    private final ComboBox<Double> liveSpeed = new ComboBox<>();
+    private SplitPane center;
+    private String heldButton;
 
     SchematicPane(Workbench workbench) {
         this.workbench = workbench;
+        live = new LiveController(workbench, this::liveChanged);
+        livePanel = new LivePanel(live);
         selectTool.setToggleGroup(toolGroup);
         placeTool.setToggleGroup(toolGroup);
         wireTool.setToggleGroup(toolGroup);
@@ -152,10 +162,47 @@ final class SchematicPane {
         canvas.setId("schematic-canvas");
         palette.setId("schematic-palette");
         properties.setId("schematic-properties");
+        liveRun.setId("live-run");
+        livePause.setId("live-pause");
+        liveStep.setId("live-step");
+        liveSpeed.setId("live-speed");
+        liveRun.setTooltip(new Tooltip("Run the circuit live (F10): the server simulates continuously while you click "
+                + "switches, push buttons and logic inputs; LEDs, buzzers, probes and wire voltages update as it runs"));
+        liveRun.setOnAction(e -> toggleLive());
+        livePause.setOnAction(e -> live.togglePause());
+        liveStep.setTooltip(new Tooltip("Advance the simulation by a tenth of a second at the current speed"));
+        liveStep.setOnAction(e -> live.step());
+        liveSpeed.getItems().setAll(LiveController.SPEEDS);
+        liveSpeed.setValue(LiveController.DEFAULT_SPEED);
+        liveSpeed.setTooltip(new Tooltip("Simulated time per wall-clock second"));
+        liveSpeed.setConverter(new javafx.util.StringConverter<>() {
+            @Override
+            public String toString(Double value) {
+                return value == null ? "" : LiveController.speedLabel(value);
+            }
+
+            @Override
+            public Double fromString(String text) {
+                return LiveController.DEFAULT_SPEED;
+            }
+        });
+        liveSpeed.valueProperty().addListener((o, old, now) -> {
+            if (now != null && now != live.timeScale()) {
+                live.speed(now);
+            }
+        });
         var toolbar = new HBox(6, selectTool, placeTool, wireTool, labelTool, new Separator(Orientation.VERTICAL),
                 rotate, delete,
-                fit, validate, new Separator(Orientation.VERTICAL), hint);
+                fit, validate, new Separator(Orientation.VERTICAL), liveRun, livePause, liveStep, liveSpeed,
+                new Separator(Orientation.VERTICAL), hint);
         toolbar.setPadding(new Insets(4));
+        // The hint gives way first so tool buttons never truncate to "..."
+        toolbar.getChildren().forEach(n -> {
+            if (n instanceof javafx.scene.layout.Region region && n != hint) {
+                region.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
+            }
+        });
+        hint.setMinWidth(0);
 
         palette.setCellFactory(view -> new ListCell<>() {
             @Override
@@ -274,7 +321,7 @@ final class SchematicPane {
                 }
             }
         });
-        var center = new SplitPane(holder, diagnostics);
+        center = new SplitPane(holder, diagnostics);
         center.setOrientation(Orientation.VERTICAL);
         center.setDividerPositions(0.84);
         root.setTop(toolbar);
@@ -283,6 +330,45 @@ final class SchematicPane {
         root.setRight(propertiesScroll);
         updateHint();
         showProperties();
+        liveChanged();
+    }
+
+    /** Starts the live simulation, or stops it when it is running. */
+    void toggleLive() {
+        if (live.active()) {
+            live.stop();
+        } else {
+            live.start();
+        }
+    }
+
+    LiveController live() {
+        return live;
+    }
+
+    void closeLive() {
+        live.close();
+    }
+
+    private void liveChanged() {
+        boolean active = live.active();
+        liveRun.setText(active ? "\u23f9 Stop live" : "\u25b6 Run live");
+        livePause.setDisable(live.frame() == null);
+        liveStep.setDisable(live.frame() == null);
+        livePause.setText(live.paused() ? "\u25b6 Resume" : "\u23f8 Pause");
+        if (liveSpeed.getValue() == null || liveSpeed.getValue() != live.timeScale()) {
+            liveSpeed.setValue(live.timeScale());
+        }
+        Node dock = active ? livePanel.node() : diagnostics;
+        if (center.getItems().get(1) != dock) {
+            double[] dividers = center.getDividerPositions();
+            center.getItems().set(1, dock);
+            center.setDividerPositions(active ? Math.min(dividers[0], 0.7) : 0.84);
+        }
+        if (active) {
+            livePanel.update();
+        }
+        redraw();
     }
 
     Node node() {
@@ -331,6 +417,7 @@ final class SchematicPane {
 
     void show(Snapshot snapshot, List<Diagnostic> latestDiagnostics) {
         project = snapshot;
+        live.projectChanged(snapshot);
         refreshPalette();
         var index = new HashMap<UUID, NetView>();
         if (snapshot != null) {
@@ -644,6 +731,9 @@ final class SchematicPane {
         mouseX = e.getX();
         mouseY = e.getY();
         dragMoved = false;
+        if (live.active() && e.getButton() == MouseButton.PRIMARY && !spaceDown && liveClick(e)) {
+            return;
+        }
         PinHit pin = pinAt(e.getX(), e.getY());
         LabelBox label = pin == null ? labelAt(e.getX(), e.getY()) : null;
         ComponentView component = componentAt(e.getX(), e.getY());
@@ -835,7 +925,28 @@ final class SchematicPane {
         redraw();
     }
 
+    /** While live, a click on a switch or logic input toggles it and a push button is held until release. */
+    private boolean liveClick(MouseEvent e) {
+        ComponentView hit = componentAt(e.getX(), e.getY());
+        if (hit == null || !LiveController.interactive(hit.kind())) {
+            return false;
+        }
+        if (hit.kind().equals("push-button")) {
+            heldButton = hit.reference();
+            live.input(hit.reference(), "press");
+        } else {
+            live.input(hit.reference(), "toggle");
+        }
+        e.consume();
+        return true;
+    }
+
     private void released(MouseEvent e) {
+        if (heldButton != null) {
+            live.input(heldButton, "release");
+            heldButton = null;
+            return;
+        }
         if (dragging != null && dragMoved) {
             double ddx = snap(mmX(e.getX()) - dragDx) - dragging.xMm();
             double ddy = snap(mmY(e.getY()) - dragDy) - dragging.yMm();
@@ -1264,7 +1375,8 @@ final class SchematicPane {
             }
         }
         drawNets(g, positions);
-        for (ComponentView c : components) {
+        for (ComponentView component : components) {
+            ComponentView c = live.active() ? liveView(component) : component;
             boolean isSelected = selection.contains(c.id());
             g.save();
             g.translate(sx(c.xMm()), sy(c.yMm()));
@@ -1294,6 +1406,9 @@ final class SchematicPane {
             }
         }
         drawLabels(g, positions, components);
+        if (live.active()) {
+            drawLive(g, components);
+        }
         if (rubberBand && dragMoved) {
             double x = Math.min(pressX, mouseX);
             double y = Math.min(pressY, mouseY);
@@ -1350,11 +1465,12 @@ final class SchematicPane {
                 }
             }
             g.setLineWidth(lineWidth);
+            Color wire = wireColor(net);
             for (var entry : paths.entrySet()) {
-                g.setStroke(entry.getKey().equals(selectedWire) ? SELECTED : WIRE);
+                g.setStroke(entry.getKey().equals(selectedWire) ? SELECTED : wire);
                 stroke(g, entry.getValue());
             }
-            g.setStroke(WIRE);
+            g.setStroke(wire);
             if (paths.isEmpty()) {
                 drawTree(g, points, groupOf);
             } else {
@@ -1363,7 +1479,7 @@ final class SchematicPane {
                 g.setLineDashes(4, 4);
                 drawTree(g, points, groupOf);
                 g.setLineDashes();
-                g.setFill(WIRE);
+                g.setFill(wire);
                 double r = Math.max(2.5, scale * 0.45);
                 for (double[] junction : WireGeometry.junctions(List.copyOf(paths.values()))) {
                     g.fillOval(sx(junction[0]) - r, sy(junction[1]) - r, 2 * r, 2 * r);
@@ -1371,11 +1487,132 @@ final class SchematicPane {
             }
             double[] first = !points.isEmpty() ? points.getFirst()
                     : paths.isEmpty() ? null : paths.values().iterator().next().getFirst();
-            if (first != null && net.labels().isEmpty()) {
-                g.setFill(Color.web("#2e7d32"));
-                g.fillText(net.name(), sx(first[0]) + 4, sy(first[1]) - 4);
+            Double volts = live.active() ? live.voltage(net.name()) : null;
+            if (first != null && (net.labels().isEmpty() || volts != null)) {
+                g.setFill(volts != null ? wire.darker() : Color.web("#2e7d32"));
+                g.fillText((net.labels().isEmpty() ? net.name() : "") + (volts == null ? ""
+                        : (net.labels().isEmpty() ? "  " : "") + SimulationPane.format(volts, "V")),
+                        sx(first[0]) + 4, sy(first[1]) - 4);
             }
         }
+    }
+
+    /** Live wires are coloured by voltage: grey at 0 V, towards red when positive and blue when negative. */
+    private Color wireColor(NetView net) {
+        Double volts = live.active() ? live.voltage(net.name()) : null;
+        if (volts == null || !Double.isFinite(volts)) {
+            return WIRE;
+        }
+        double max = 1;
+        for (Double v : live.frame().nodeVoltages().values()) {
+            if (v != null && Double.isFinite(v)) {
+                max = Math.max(max, Math.abs(v));
+            }
+        }
+        double t = Math.min(1, Math.abs(volts) / max);
+        Color zero = Color.web("#90a4ae");
+        return zero.interpolate(volts >= 0 ? Color.web("#e53935") : Color.web("#1e88e5"), t);
+    }
+
+    /** The symbol as the running circuit has it: switch positions, pressed buttons and input levels. */
+    private ComponentView liveView(ComponentView c) {
+        LivePartView part = live.part(c.reference());
+        if (part == null) {
+            return c;
+        }
+        String key = switch (c.kind()) {
+            case "switch" -> "state";
+            case "push-button" -> "pressed";
+            case "logic-input" -> "level";
+            default -> null;
+        };
+        if (key == null) {
+            return c;
+        }
+        var properties = new HashMap<>(c.properties());
+        properties.put(key, c.kind().equals("push-button") ? String.valueOf(part.active()) : part.text());
+        return new ComponentView(c.id(), c.sheetId(), c.reference(), c.definitionId(), c.definitionVersion(), c.name(),
+                c.kind(), c.xMm(), c.yMm(), c.rotation(), Map.copyOf(properties), c.parameters(), c.physical(),
+                c.pins());
+    }
+
+    /** LED glow, buzzer sound waves, probe read-outs and alert badges on top of the schematic. */
+    private void drawLive(GraphicsContext g, List<ComponentView> components) {
+        var alerts = new HashMap<String, LiveAlertView>();
+        if (live.frame() != null) {
+            for (LiveAlertView alert : live.frame().alerts()) {
+                alerts.merge(alert.reference(), alert, (a, b) -> a.severity().equals("ERROR") ? a : b);
+            }
+        }
+        g.setFont(Font.font("System", javafx.scene.text.FontWeight.BOLD, Math.max(9, Math.min(13, scale * 1.3))));
+        for (ComponentView c : components) {
+            LivePartView part = live.part(c.reference());
+            double x = sx(c.xMm());
+            double y = sy(c.yMm());
+            if (part != null) {
+                switch (c.kind()) {
+                    case "led" -> {
+                        if (part.active()) {
+                            Color color = Symbols.ledColor(c.properties().get("color"));
+                            double radius = scale * (2.5 + 2.5 * part.level());
+                            g.setFill(new javafx.scene.paint.RadialGradient(0, 0, x, y, radius, false,
+                                    javafx.scene.paint.CycleMethod.NO_CYCLE,
+                                    new javafx.scene.paint.Stop(0, color.deriveColor(0, 1, 1, 0.35 + 0.5 * part.level())),
+                                    new javafx.scene.paint.Stop(1, color.deriveColor(0, 1, 1, 0))));
+                            g.fillOval(x - radius, y - radius, 2 * radius, 2 * radius);
+                        }
+                    }
+                    case "buzzer" -> {
+                        if (part.active()) {
+                            g.setStroke(Color.web("#ef6c00"));
+                            g.setLineWidth(Math.max(1, scale * 0.2));
+                            for (int i = 1; i <= 3; i++) {
+                                double r = scale * (2 + i * 1.1);
+                                g.strokeArc(x - r, y - r, 2 * r, 2 * r, 50, 80, javafx.scene.shape.ArcType.OPEN);
+                            }
+                        }
+                    }
+                    case "probe-voltage", "probe-current", "probe-logic" -> drawTag(g, c, part, x, y);
+                    default -> {
+                    }
+                }
+            }
+            LiveAlertView alert = alerts.get(c.reference());
+            if (alert != null) {
+                double r = Math.max(7, scale * 1.2);
+                double bx = x + scale * 3;
+                double by = y - scale * 3;
+                g.setFill(alert.severity().equals("ERROR") ? Color.web("#d32f2f") : Color.web("#f9a825"));
+                g.fillPolygon(new double[] {bx, bx - r, bx + r}, new double[] {by - r, by + r * 0.8, by + r * 0.8}, 3);
+                g.setFill(Color.WHITE);
+                g.setTextAlign(javafx.scene.text.TextAlignment.CENTER);
+                g.fillText("!", bx, by + r * 0.6);
+                g.setTextAlign(javafx.scene.text.TextAlignment.LEFT);
+            }
+        }
+    }
+
+    private void drawTag(GraphicsContext g, ComponentView c, LivePartView part, double x, double y) {
+        String text = switch (c.kind()) {
+            case "probe-voltage" -> SimulationPane.format(part.level(), "V");
+            case "probe-current" -> SimulationPane.format(part.level(), "A");
+            default -> part.text();
+        };
+        boolean logicHigh = c.kind().equals("probe-logic") && "H".equals(part.text());
+        var measure = new Text(text);
+        measure.setFont(g.getFont());
+        double w = measure.getLayoutBounds().getWidth() + 8;
+        double h = measure.getLayoutBounds().getHeight() + 2;
+        double tx = x + scale * 3;
+        double ty = y - scale * 3 - h;
+        g.setFill(c.kind().equals("probe-logic") ? (logicHigh ? Color.web("#c62828") : Color.web("#37474f"))
+                : Color.web("#263238", 0.85));
+        g.fillRoundRect(tx, ty, w, h, 6, 6);
+        g.setFill(Color.WHITE);
+        g.setTextAlign(javafx.scene.text.TextAlignment.LEFT);
+        g.setTextBaseline(javafx.geometry.VPos.TOP);
+        g.fillText(text, tx + 4, ty + 1);
+        g.setTextBaseline(javafx.geometry.VPos.BASELINE);
     }
 
     /**

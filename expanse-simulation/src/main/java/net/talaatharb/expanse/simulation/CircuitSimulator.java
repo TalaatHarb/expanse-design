@@ -131,7 +131,7 @@ public final class CircuitSimulator {
                 currents.computeIfAbsent(ref + "." + pin, k -> new ArrayList<>()).add(value)));
     }
 
-    private static Map<String, Double> power(Circuit circuit, double[] x, Map<String, Map<String, Double>> pins) {
+    static Map<String, Double> power(Circuit circuit, double[] x, Map<String, Map<String, Double>> pins) {
         Map<String, Double> power = new LinkedHashMap<>();
         pins.forEach((ref, map) -> {
             double total = 0;
@@ -231,6 +231,8 @@ public final class CircuitSimulator {
         final List<Element.LogicPart> logicParts = new ArrayList<>();
         final List<Element.Timer> timers = new ArrayList<>();
         boolean[] timerQ = new boolean[0];
+        /** Live overrides of logic-input levels by reference (true = high); empty for batch analyses. */
+        final Map<String, Boolean> levelOverrides = new HashMap<>();
         char[][] logicLevels = new char[0][];
         char[][][] logicMemory = new char[0][][];
         int nodes;
@@ -325,7 +327,7 @@ public final class CircuitSimulator {
                             pending.add(new Element.Source(c, node, -1, level, -1));
                         }
                     }
-                    case "switch" -> {
+                    case "switch", "push-button" -> {
                         var sw = new Element.Switch(c, p.get("1"), p.get("2"), 1 / positive(c, "onResistance"),
                                 switches.size());
                         switches.add(sw);
@@ -364,7 +366,10 @@ public final class CircuitSimulator {
                         timers.add(timer);
                         elements.add(timer);
                     }
-                    case "ground" -> {
+                    case "buzzer" -> elements.add(new Element.Resistor(c, p.get("1"), p.get("2"),
+                            1 / positive(c, "resistance")));
+                    case "probe-current" -> pending.add(new Element.Source(c, p.get("1"), p.get("2"), 0, -1));
+                    case "ground", "probe-voltage", "probe-logic" -> {
                     }
                     case Design.GENERIC_KIND -> warnings.add(c.reference() + " (" + c.definition().name()
                             + ") is a custom part without a simulation model; it is left open.");
@@ -469,7 +474,8 @@ public final class CircuitSimulator {
                 char[] next = new char[logicLevels[element.index()].length];
                 Logic.Unit first = element.part().units().getFirst();
                 if (first.function() == Logic.Function.CONSTANT) {
-                    next[0] = "high".equals(c.properties().get("level")) ? Logic.HIGH : Logic.LOW;
+                    next[0] = levelOverrides.getOrDefault(c.reference(), "high".equals(c.properties().get("level")))
+                            ? Logic.HIGH : Logic.LOW;
                 } else if (first.function() == Logic.Function.CLOCK) {
                     next[0] = Logic.clock(t, c.value("frequency"), c.value("dutyCycle"));
                 } else {

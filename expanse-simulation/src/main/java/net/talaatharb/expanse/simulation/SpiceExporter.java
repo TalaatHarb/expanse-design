@@ -58,9 +58,20 @@ public final class SpiceExporter {
                 }
                 case "ground" -> {
                 }
-                case "switch" -> {
+                case "buzzer" -> {
+                    elements.add("* " + c.reference() + " buzzer (resistive load)");
+                    elements.add(line(name('R', c, names), n.get("1"), n.get("2"), number(c.value("resistance"))));
+                }
+                case "probe-current" -> {
+                    elements.add("* " + c.reference() + " current probe (0 V ammeter)");
+                    elements.add(line(name('V', c, names), n.get("1"), n.get("2"), "DC", "0"));
+                }
+                case "probe-voltage", "probe-logic" -> elements.add("* " + c.reference() + " " + kind + " on node "
+                        + n.get("1"));
+                case "switch", "push-button" -> {
                     boolean closed = "closed".equals(c.properties().get("state"));
-                    elements.add("* " + c.reference() + " switch (" + (closed ? "closed" : "open") + ")");
+                    elements.add("* " + c.reference() + " " + (kind.equals("switch") ? "switch" : "push button")
+                            + " (" + (closed ? "closed" : "open") + ")");
                     elements.add(line(name('R', c, names), n.get("1"), n.get("2"),
                             closed ? number(c.value("onResistance")) : OPEN_SWITCH_OHMS));
                 }

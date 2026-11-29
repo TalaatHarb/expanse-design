@@ -358,6 +358,8 @@ public final class ProjectService {
                         + "behavioural logic gates"),
                 new Capability("simulation.logic", true, LogicSimulator.ENGINE + " " + LogicSimulator.VERSION
                         + ": event-driven 0/1/X/Z logic with propagation delays, clocks and switch events"),
+                new Capability("simulation.live", true, "Interactive transient run by a server loop: clients poll "
+                        + "frames, press buttons, flip switches and logic inputs, read probes, LEDs and alerts"),
                 new Capability("simulation.spice", true,
                         "SPICE3/ngspice netlist export and import of R, L, C, sources, diodes, BJTs and MOSFETs"),
                 new Capability("pcb", true, "Two-layer placement, orthogonal routing, ratsnest and basic DRC"),

@@ -157,6 +157,27 @@ without changing that user-authored plan.
   2RC ln(1 + 2 R1/R2).
 - [x] Sixth sample project: 555 blinker with a 74HC107 divide-by-two.
 
+## R0j: implemented live (interactive) simulation
+
+- [x] Phase 1, engine and API: `LiveSimulation` (incremental transient with
+  runtime switch/push-button/logic-input changes, events, samples, part states,
+  alerts for LED overcurrent, resistor overpower, source overcurrent and short
+  circuits), `LiveSimulationService` (server game loop, sessions, pause/resume/
+  step/speed, idle expiry, stale detection), REST `POST /api/v1/projects/{id}/live`,
+  `GET /api/v1/live`, `GET /api/v1/live/{id}` (polling with cursors),
+  `POST .../input`, `POST .../control`, `DELETE /api/v1/live/{id}`; Feign client;
+  capability `simulation.live`; read tokens may run live sessions.
+- [x] Phase 2, interactive parts: push button, buzzer and voltage/current/logic
+  probes across domain, schema 0.6, library (39 parts), analog/logic
+  simulators, SPICE export and desktop symbols; seventh sample
+  "Interactive live demo".
+- [x] Phase 3, desktop and MCP: *Run live* (F10) with pause/step/speed, 10 Hz
+  polling on a private thread, clickable switches/inputs and hold-to-press
+  buttons, LED glow, buzzer waves, voltage-coloured wires and net read-outs,
+  probe tags, alert badges, a rolling scope and event log; automatic restart
+  after edits. MCP `simulation.live_start/state/input/control/stop` (50 tools).
+  Engine, service, Feign contract, MCP and GUI journey tests.
+
 ## R0b: complete the foundation release gate
 
 1. Extend the GUI journeys to PCB routing and 3D (schematic journeys exist) and

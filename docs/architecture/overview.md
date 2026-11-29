@@ -131,6 +131,16 @@ every part kind works end to end before selecting heavyweight engines:
   toward and keeps the saturated solution if it is self-consistent, so positive
   feedback regenerates like a real amplifier. The 555 is a behavioural
   comparator/latch element whose state is sampled once per time step.
+- Live simulation: `LiveSimulation` advances the same transient engine step by
+  step with mutable switch/input state, ring buffers of events (500) and samples
+  (4000), part states and alerts. `LiveSimulationService` owns up to 8 sessions
+  and ticks them on a server thread (`expanse.live.tick-millis`, default 33 ms)
+  at `timeScale` simulated seconds per wall second, capped per tick (lagging
+  sessions drop the backlog), expiring after 60 s without a poll and turning
+  stale when the project revision changes. Clients poll
+  `GET /api/v1/live/{id}?sinceEvent=&sinceSample=` like an MMO client and send
+  inputs/controls as POSTs; polling keeps the server stateless towards clients
+  and works through the same Feign connector, REST and MCP.
 - Logic: a shared catalog (`Logic` in the domain) defines gate, flip-flop (D, JK,
   T, rising or falling edge) and SR latch units and pinouts for virtual parts and
   74HC ICs. Analog analyses model outputs as 50 ohm drivers to

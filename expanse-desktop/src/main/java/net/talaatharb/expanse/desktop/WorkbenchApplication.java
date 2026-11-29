@@ -385,12 +385,16 @@ public final class WorkbenchApplication extends Application implements Workbench
             tabs.getSelectionModel().select(1);
             simulation.run();
         });
+        var runLive = item("Run live simulation", "F10", () -> {
+            tabs.getSelectionModel().select(0);
+            schematic.toggleLive();
+        });
         var sync = item("Sync board from schematic", null, () -> apply(List.of(new SyncBoardOp())));
         var parts = item("Part editor...", "Shortcut+E", () -> {
             tabs.getSelectionModel().select(0);
             schematic.openPartEditor(null);
         });
-        var design = new Menu("Design", null, rename, validate, simulate, sync, new SeparatorMenuItem(), parts);
+        var design = new Menu("Design", null, rename, validate, simulate, runLive, sync, new SeparatorMenuItem(), parts);
 
         var about = item("About and MCP setup", null, this::about);
         return new MenuBar(file, edit, design, new Menu("Help", null, about));
@@ -539,7 +543,7 @@ public final class WorkbenchApplication extends Application implements Workbench
         alert.showAndWait();
     }
 
-    private static String message(Throwable failure) {
+    static String message(Throwable failure) {
         if (failure instanceof ConnectorException e && e.error() != null) {
             return e.error().message() + " (" + e.error().code() + ")";
         }
@@ -1069,6 +1073,9 @@ public final class WorkbenchApplication extends Application implements Workbench
 
     @Override
     public void stop() {
+        if (schematic != null) {
+            schematic.closeLive();
+        }
         worker.shutdownNow();
         health.close();
         disconnect();

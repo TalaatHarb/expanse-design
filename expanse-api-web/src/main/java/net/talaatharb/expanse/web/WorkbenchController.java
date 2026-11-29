@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import net.talaatharb.expanse.api.WorkbenchApi;
+import net.talaatharb.expanse.application.LiveSimulationService;
 import net.talaatharb.expanse.application.ProjectService;
 import net.talaatharb.expanse.dto.ApiModels.*;
 import org.springframework.http.HttpStatus;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public final class WorkbenchController implements WorkbenchApi {
     private final ProjectService service;
+    private final LiveSimulationService live;
 
     @Override
     public List<Capability> capabilities() {
@@ -144,5 +146,36 @@ public final class WorkbenchController implements WorkbenchApi {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(UUID id, long expectedRevision) {
         service.delete(id, expectedRevision);
+    }
+
+    @Override
+    public LiveFrame startLive(UUID id, LiveStart request) {
+        return live.start(id, request);
+    }
+
+    @Override
+    public List<LiveSessionView> liveSessions() {
+        return live.sessions();
+    }
+
+    @Override
+    public LiveFrame liveFrame(UUID sessionId, long sinceEvent, long sinceSample) {
+        return live.frame(sessionId, sinceEvent, sinceSample);
+    }
+
+    @Override
+    public LiveFrame liveInput(UUID sessionId, LiveInput request) {
+        return live.input(sessionId, request);
+    }
+
+    @Override
+    public LiveFrame liveControl(UUID sessionId, LiveControl request) {
+        return live.control(sessionId, request);
+    }
+
+    @Override
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void stopLive(UUID sessionId) {
+        live.stop(sessionId);
     }
 }

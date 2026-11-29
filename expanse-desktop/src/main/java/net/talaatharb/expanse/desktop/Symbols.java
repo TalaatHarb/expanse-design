@@ -24,6 +24,11 @@ final class Symbols {
             Map.entry("capacitor", twoPinHorizontal()),
             Map.entry("inductor", twoPinHorizontal()),
             Map.entry("switch", twoPinHorizontal()),
+            Map.entry("push-button", twoPinHorizontal()),
+            Map.entry("buzzer", twoPinHorizontal()),
+            Map.entry("probe-current", twoPinHorizontal()),
+            Map.entry("probe-voltage", Map.of("1", new double[]{0, LEAD})),
+            Map.entry("probe-logic", Map.of("1", new double[]{0, LEAD})),
             Map.entry("diode", twoPinHorizontal()),
             Map.entry("led", twoPinHorizontal()),
             Map.entry("opamp", Map.of("2", new double[]{-LEAD, -GRID}, "3", new double[]{-LEAD, GRID},
@@ -139,7 +144,9 @@ final class Symbols {
     /** Half extents of the symbol body in mm after rotation, used for hit testing. */
     static double[] halfExtents(ComponentView component) {
         double[] local = switch (component.kind()) {
-            case "resistor", "capacitor", "inductor", "switch", "diode", "led" -> new double[]{LEAD, 2};
+            case "resistor", "capacitor", "inductor", "switch", "diode", "led", "push-button" -> new double[]{LEAD, 2.5};
+            case "buzzer", "probe-current" -> new double[]{LEAD, 2.6};
+            case "probe-voltage", "probe-logic" -> new double[]{GRID, LEAD};
             case "opamp" -> new double[]{LEAD, LEAD};
             case "voltage-source" -> new double[]{3.2, LEAD};
             case "power-rail", "ground" -> new double[]{2.5, 2.8};
@@ -164,7 +171,9 @@ final class Symbols {
             case "voltage-source" -> "V";
             case "power-rail" -> "PWR";
             case "ground" -> "GND";
-            case "switch" -> "SW";
+            case "switch", "push-button" -> "SW";
+            case "buzzer" -> "BZ";
+            case "probe-voltage", "probe-current", "probe-logic" -> "P";
             case "diode", "led" -> "D";
             case "npn", "pnp" -> "Q";
             case "nmos", "pmos" -> "M";
@@ -188,6 +197,9 @@ final class Symbols {
         }
         if (component.kind().equals("led")) {
             return component.properties().getOrDefault("color", "red");
+        }
+        if (component.kind().equals("push-button") || component.kind().startsWith("probe-")) {
+            return "";
         }
         if (component.parameters().isEmpty() || component.kind().equals("diode")
                 || component.kind().equals("opamp")) {
@@ -238,6 +250,43 @@ final class Symbols {
                 g.strokeOval(1.7, -0.5, 1, 1);
                 boolean closed = "closed".equals(component.properties().get("state"));
                 g.strokeLine(-1.8, -0.2, 1.9, closed ? -0.4 : -2.2);
+            }
+            case "push-button" -> {
+                lead(g, -LEAD, 0, -2.2, 0);
+                lead(g, 2.2, 0, LEAD, 0);
+                g.strokeOval(-2.7, -0.5, 1, 1);
+                g.strokeOval(1.7, -0.5, 1, 1);
+                double bar = "true".equals(component.properties().get("pressed")) ? -0.5 : -1.4;
+                g.strokeLine(-2.4, bar, 2.4, bar);
+                g.strokeLine(0, bar, 0, bar - 1.2);
+                g.strokeLine(-0.8, bar - 1.2, 0.8, bar - 1.2);
+            }
+            case "buzzer" -> {
+                lead(g, -LEAD, 0, -1.6, 0);
+                lead(g, 1.6, 0, LEAD, 0);
+                g.strokeRect(-1.6, -1.2, 3.2, 2.4);
+                g.strokeArc(-2.2, -2.6, 4.4, 3, 20, 140, ArcType.OPEN);
+                g.setFont(Font.font(1.2));
+                g.setTextAlign(TextAlignment.CENTER);
+                g.setTextBaseline(VPos.CENTER);
+                g.fillText("+", -2.8, -1);
+            }
+            case "probe-current" -> {
+                lead(g, -LEAD, 0, -1.8, 0);
+                lead(g, 1.8, 0, LEAD, 0);
+                g.strokeOval(-1.8, -1.8, 3.6, 3.6);
+                g.setFont(Font.font(2));
+                g.setTextAlign(TextAlignment.CENTER);
+                g.setTextBaseline(VPos.CENTER);
+                g.fillText("A", 0, 0);
+            }
+            case "probe-voltage", "probe-logic" -> {
+                lead(g, 0, LEAD, 0, 1);
+                g.strokePolygon(new double[]{0, -GRID, -GRID, GRID, GRID}, new double[]{1, -0.4, -LEAD, -LEAD, -0.4}, 5);
+                g.setFont(Font.font(1.8));
+                g.setTextAlign(TextAlignment.CENTER);
+                g.setTextBaseline(VPos.CENTER);
+                g.fillText(component.kind().equals("probe-voltage") ? "V" : "L", 0, -2.4);
             }
             case "diode", "led" -> {
                 lead(g, -LEAD, 0, -1.2, 0);

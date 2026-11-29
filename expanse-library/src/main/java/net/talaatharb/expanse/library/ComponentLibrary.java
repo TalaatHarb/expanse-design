@@ -96,7 +96,23 @@ public final class ComponentLibrary {
                             "VCC")),
             dip("builtin.timer-555", "1.0", "555 timer (DIP-8)", "timer-555",
                     List.of("GND", "TRIG", "OUT", "RESET", "CTRL", "THR", "DIS", "VCC"),
-                    Set.of("GND", "TRIG", "OUT", "RESET", "THR", "VCC"), List.of()));
+                    Set.of("GND", "TRIG", "OUT", "RESET", "THR", "VCC"), List.of()),
+            new Definition("builtin.push-button", "1.0", "Push button (momentary, normally open)", "push-button",
+                    twoPin("A", "B"), List.of(numeric("onResistance", "ohm", "10m")),
+                    new Footprint("SW_PUSH_6mm", List.of(pad("1", -3.25, 0, 1.8, 1.0), pad("2", 3.25, 0, 1.8, 1.0)),
+                            8, 8), new Body("box", 6, 6, 4.3, "#424242")),
+            new Definition("builtin.buzzer", "1.0", "Buzzer (active)", "buzzer", twoPin("+", "-"),
+                    List.of(numeric("resistance", "ohm", "100"), numeric("thresholdVoltage", "V", "2")),
+                    new Footprint("Buzzer_12mm_P7.6mm",
+                            List.of(pad("1", -3.8, 0, 2, 1.0), pad("2", 3.8, 0, 2, 1.0)), 12.5, 12.5),
+                    new Body("cylinder", 12, 12, 9.5, "#212121")),
+            new Definition("builtin.probe-voltage", "1.0", "Voltage probe", "probe-voltage",
+                    List.of(new PinDefinition("1", "IN", true)), List.of(), VIRTUAL, NO_BODY),
+            new Definition("builtin.probe-current", "1.0", "Current probe (ammeter)", "probe-current",
+                    twoPin("IN", "OUT"), List.of(), VIRTUAL, NO_BODY),
+            new Definition("builtin.probe-logic", "1.0", "Logic probe", "probe-logic",
+                    List.of(new PinDefinition("1", "IN", true)), List.of(numeric("thresholdVoltage", "V", "2.5")),
+                    VIRTUAL, NO_BODY));
 
     public List<Definition> all() {
         return definitions;

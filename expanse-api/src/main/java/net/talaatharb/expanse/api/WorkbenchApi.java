@@ -55,6 +55,25 @@ public interface WorkbenchApi {
     @PostMapping("/api/v1/projects/{id}/simulations")
     SimulationReport simulate(@PathVariable("id") UUID id, @Valid @RequestBody SimulationRequest request);
 
+    @PostMapping("/api/v1/projects/{id}/live")
+    LiveFrame startLive(@PathVariable("id") UUID id, @Valid @RequestBody LiveStart request);
+
+    @GetMapping("/api/v1/live")
+    List<LiveSessionView> liveSessions();
+
+    @GetMapping("/api/v1/live/{sessionId}")
+    LiveFrame liveFrame(@PathVariable("sessionId") UUID sessionId, @RequestParam("sinceEvent") long sinceEvent,
+                        @RequestParam("sinceSample") long sinceSample);
+
+    @PostMapping("/api/v1/live/{sessionId}/input")
+    LiveFrame liveInput(@PathVariable("sessionId") UUID sessionId, @Valid @RequestBody LiveInput request);
+
+    @PostMapping("/api/v1/live/{sessionId}/control")
+    LiveFrame liveControl(@PathVariable("sessionId") UUID sessionId, @Valid @RequestBody LiveControl request);
+
+    @DeleteMapping("/api/v1/live/{sessionId}")
+    void stopLive(@PathVariable("sessionId") UUID sessionId);
+
     @GetMapping("/api/v1/projects/{id}/board/analysis")
     BoardAnalysis analyzeBoard(@PathVariable("id") UUID id);
 

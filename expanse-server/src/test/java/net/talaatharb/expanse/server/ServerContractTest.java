@@ -36,11 +36,12 @@ class ServerContractTest {
 
     @Test
     void feignClientAndControllerShareAWorkingRevisionedContract() {
-        assertThat(client.search("")).hasSize(34);
+        assertThat(client.search("")).hasSize(39);
         assertThat(client.search("74hc")).hasSize(7);
         assertThat(client.search("resistor")).hasSize(1);
         assertThat(client.samples()).extracting(SampleView::id).containsExactly("basic-rlc", "bjt-led-switch",
-                "opamp-amplifier", "logic-half-adder", "timer-555-blinker", "light-alarm");
+                "opamp-amplifier", "logic-half-adder", "timer-555-blinker", "live-interactive",
+                "light-alarm");
         assertThat(client.projects(0, 100)).as("samples seeded into the empty store").extracting(Summary::name)
                 .contains("Basic RLC", "Logic half adder");
         var sample = client.createFromSample("opamp-amplifier");
@@ -217,6 +218,36 @@ class ServerContractTest {
         assertThatThrownBy(() -> client.project(copy.id()))
                 .isInstanceOfSatisfying(ConnectorException.class, e -> assertThat(e.status()).isEqualTo(404));
     }
+    @Test
+    void liveSimulationSessionsArePolledDrivenAndStoppedOverFeign() throws Exception {
+        assertThat(client.capabilities()).anyMatch(c -> c.id().equals("simulation.live") && c.available());
+        var demo = client.createFromSample("live-interactive");
+        var frame = client.startLive(demo.id(), new LiveStart(null, null, null, true));
+        assertThat(frame.status()).isEqualTo("paused");
+        assertThat(frame.traces()).containsExactly("PI", "PV", "PL");
+        assertThat(client.liveSessions()).extracting(LiveSessionView::sessionId).contains(frame.sessionId());
+
+        client.liveInput(frame.sessionId(), new LiveInput("B1", "press"));
+        var stepped = client.liveControl(frame.sessionId(), new LiveControl("step", null, 1e-3));
+        assertThat(stepped.simTimeS()).isGreaterThan(frame.simTimeS());
+        var polled = client.liveFrame(frame.sessionId(), 0, 0);
+        assertThat(polled.parts().get("D1").active()).isTrue();
+        assertThat(polled.events()).extracting(LiveEventView::message).contains("B1 pressed");
+        assertThat(polled.samples()).isNotEmpty();
+        assertThat(client.liveFrame(frame.sessionId(), polled.lastEvent(), polled.lastSample()).events()).isEmpty();
+        assertThatThrownBy(() -> client.liveInput(frame.sessionId(), new LiveInput("B1", "explode")))
+                .isInstanceOfSatisfying(ConnectorException.class, e -> assertThat(e.status()).isEqualTo(400));
+
+        assertThat(request("GET", "/api/v1/live/" + frame.sessionId() + "?sinceEvent=0&sinceSample=0",
+                "contract-reader-012345678901234567890123456789", null).statusCode()).isEqualTo(200);
+        client.stopLive(frame.sessionId());
+        assertThatThrownBy(() -> client.liveFrame(frame.sessionId(), 0, 0))
+                .isInstanceOfSatisfying(ConnectorException.class, e -> {
+                    assertThat(e.status()).isEqualTo(404);
+                    assertThat(e.error().code()).isEqualTo("LIVE_SESSION_NOT_FOUND");
+                });
+    }
+
     @Test
     void concurrentWritersHaveExactlyOneWinner() throws Exception {
         var project = client.create(new CreateProject("Concurrent circuit"));

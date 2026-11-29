@@ -113,9 +113,9 @@ public final class LogicSimulator {
                     continue;
                 }
                 switch (kind) {
-                    case "resistor" -> resistors.add(new Link(c, pins.get("1"), pins.get("2")));
-                    case "inductor" -> shorts.add(new Link(c, pins.get("1"), pins.get("2")));
-                    case "switch" -> {
+                    case "resistor", "buzzer" -> resistors.add(new Link(c, pins.get("1"), pins.get("2")));
+                    case "inductor", "probe-current" -> shorts.add(new Link(c, pins.get("1"), pins.get("2")));
+                    case "switch", "push-button" -> {
                         switches.add(new Link(c, pins.get("1"), pins.get("2")));
                         switchClosed.add("closed".equals(c.properties().get("state")));
                     }
@@ -125,7 +125,7 @@ public final class LogicSimulator {
                     }
                     case "power-rail" -> fix(pins.get("1"), c.value("voltage") >= HIGH_RAIL_V ? Logic.HIGH : Logic.LOW);
                     case "ground" -> fix(pins.get("1"), Logic.LOW);
-                    case "capacitor" -> {
+                    case "capacitor", "probe-voltage", "probe-logic" -> {
                     }
                     default -> {
                         if (IGNORED.contains(kind)) {

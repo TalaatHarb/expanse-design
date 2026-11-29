@@ -51,6 +51,15 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
   (CTRL divider, threshold/trigger comparators, reset, OUT and DIS switches).
   Logic parts and flip-flops have behavioural analog models, and a separate
   event-driven four-state (0/1/X/Z) logic analysis produces timing diagrams.
+- **Live simulation**: *Run live* (F10) on the schematic runs the circuit
+  continuously on the server like a game loop while the desktop polls it
+  (~10 Hz) for state, events and waveform samples. Click switches and logic
+  inputs, hold push buttons; LEDs glow with their current, buzzers sound, wires
+  are coloured by voltage, voltage/current/logic probes show read-outs and feed
+  a rolling scope, and alerts flag LED overcurrent, resistor overpower and
+  short circuits. Pause, step and speed (real time down to 10 µs/s) controls;
+  edits restart the session. Live clicks never change the saved design.
+  New parts: push button, buzzer, voltage/current/logic probes (39 library parts).
 - **PCB**: board outline and rules, footprint sync/placement, two-layer
   routing, vias, copper zones (pours) filled around foreign copper with
   clearance, a grid autorouter that uses both layers and vias, ratsnest,
@@ -58,9 +67,9 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
   shown or hidden; traces move between layers one at a time or per net.
 - **Silkscreen text**: vector stroke-font text on the top or bottom silkscreen
   (mirrored on the bottom), with height and rotation, plotted into the Gerbers.
-- **Sample projects**: six built-in, fully laid-out circuits (Basic RLC, BJT LED
+- **Sample projects**: seven built-in, fully laid-out circuits (Basic RLC, BJT LED
   switch, op-amp amplifier, logic half adder, 555 blinker with a JK divider,
-  light-activated alarm) are seeded
+  interactive live demo, light-activated alarm) are seeded
   into an empty local store and can be created any time from *File > New from
   sample...*, REST or MCP.
 - **Fabrication**: Gerber RS-274X (copper, mask, top/bottom silkscreen with text, outline), Excellon
@@ -72,7 +81,8 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
   Oracle's sample application), collision/overhang checks, STL/OBJ overlay import.
 - **Persistence**: canonical JSON schema 0.6 (0.1-0.5 files migrate on open), H2 file
   or PostgreSQL storage, atomic file save with `.bak`, revision conflict detection.
-- **MCP**: 45 policy-gated tools over stdio, including transactional change sets.
+- **MCP**: 50 policy-gated tools over stdio, including transactional change sets
+  and live simulation sessions.
 
 All edits from the desktop, REST and MCP go through one transactional change-set
 engine: a batch of operations is previewed or applied as a single revision.
@@ -296,11 +306,13 @@ only protocol messages; logs go to stderr.
 
 The bridge exposes 21 read-only tools (projects, samples, components, nets, library,
 project parts, diagnostics, simulation, PCB board/analysis, 3D scene/checks,
-undo history, change preview, fabrication and SPICE export), 22 editing tools
+undo history, change preview, fabrication and SPICE export), 5 live simulation
+tools (`simulation.live_start`, `live_state`, `live_input`, `live_control`,
+`live_stop`; available in every policy because they never modify the design), 22 editing tools
 (`project.create`, `project.create_from_sample`, `project.apply_changes`, placement, wiring, drawn wires, net
 labels, part definitions, properties, board sync/placement/routing, vias, zones,
 autorouting, trace layers, silkscreen text, SPICE import, undo/redo) and 2 destructive tools. Policy
-switches: `--expanse.mcp.allow-mutations=false` exposes only read tools;
+switches: `--expanse.mcp.allow-mutations=false` exposes only read and live tools;
 `--expanse.mcp.allow-destructive=true` additionally exposes deletes and lets
 `project.apply_changes` run destructive operations. Every tool carries MCP
 read-only/destructive/idempotent hints. See [MCP and security](docs/architecture/mcp.md).

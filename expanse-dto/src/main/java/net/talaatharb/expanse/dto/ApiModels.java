@@ -463,6 +463,60 @@ public final class ApiModels {
                                    List<String> warnings, List<Diagnostic> diagnostics) {
     }
 
+    // ---- Live simulation (server-side loop, clients poll frames) ----
+
+    /**
+     * Starts a live session on the project's current revision. timeStepS defaults to 10 us; timeScale is simulated
+     * seconds per wall-clock second (default 0.01, i.e. 100x slow motion); paused sessions advance only on step.
+     */
+    public record LiveStart(Double timeStepS, Double timeScale, Boolean zeroInitialConditions, Boolean paused) {
+    }
+
+    /**
+     * An interaction with a running circuit. action: {@code toggle} (switch or logic input), {@code press}/{@code
+     * release} (push button or switch), {@code open}/{@code close} (switch) or {@code high}/{@code low} (logic input).
+     */
+    public record LiveInput(@NotBlank @Size(max = 64) String reference, @NotBlank String action) {
+    }
+
+    /**
+     * action: {@code pause}, {@code resume}, {@code step} (advance stepS simulated seconds, default one time step,
+     * also when paused) or {@code speed} (set timeScale).
+     */
+    public record LiveControl(@NotBlank String action, Double timeScale, Double stepS) {
+    }
+
+    /** active = lit, closed, pressed, sounding or high; level = LED brightness 0..1 or a probe's measured value. */
+    public record LivePartView(String reference, String kind, boolean active, double level, String text) {
+    }
+
+    public record LiveAlertView(String reference, String severity, String code, String message) {
+    }
+
+    /** type: started, input, on, off, alert, alert-cleared or error. */
+    public record LiveEventView(long seq, double timeS, String reference, String type, String message) {
+    }
+
+    /** One waveform point; values follow the frame's traces order. */
+    public record LiveSampleView(long seq, double timeS, List<Double> values) {
+    }
+
+    /**
+     * The latest state of a live session plus the events and samples after the poll's cursors; pass lastEvent and
+     * lastSample back as sinceEvent/sinceSample on the next poll. status is running, paused, error or stale (the
+     * project changed since the session started; restart it to pick up the edit).
+     */
+    public record LiveFrame(UUID sessionId, UUID projectId, long revision, String status, String message,
+                            double timeScale, double timeStepS, double simTimeS, long steps, boolean lagging,
+                            long lastEvent, long lastSample, Map<String, Double> nodeVoltages,
+                            Map<String, LivePartView> parts, List<LiveAlertView> alerts, List<LiveEventView> events,
+                            List<String> traces, List<LiveSampleView> samples, List<String> warnings) {
+    }
+
+    public record LiveSessionView(UUID sessionId, UUID projectId, long revision, String status, double simTimeS,
+                                  double timeScale) {
+    }
+
     // ---- PCB and 3D assembly ----
 
     public record AirwireView(UUID netId, String netName, UUID fromPinId, String fromLabel, double fromXMm,

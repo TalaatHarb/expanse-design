@@ -45,7 +45,12 @@ public final class WorkbenchTools {
     private static final Map<String, Object> PIN = Map.of("type", "string", "minLength", 1, "maxLength", 240,
             "description", "Pin UUID or REF.PIN using the pin number or name, e.g. R1.1 or Q1.B.");
 
-    private enum Kind { READ, WRITE, DESTRUCTIVE }
+    /** SESSION tools change live-simulation sessions but never the stored design. */
+    private enum Kind { READ, SESSION, WRITE, DESTRUCTIVE }
+
+    private static final List<String> LIVE_INPUTS = List.of("toggle", "press", "release", "open", "close", "high",
+            "low");
+    private static final List<String> LIVE_CONTROLS = List.of("pause", "resume", "step", "speed");
 
     private record Arg(String name, Map<String, Object> schema, boolean required) {
     }
@@ -204,6 +209,59 @@ public final class WorkbenchTools {
                         req("operations", operationsSchema()), opt("includeSnapshot", Map.of("type", "boolean"))),
                 args -> trim(api.previewChanges(args.uuid("projectId"), changeSet(args, false)),
                         args.has("includeSnapshot") && args.bool("includeSnapshot")));
+        // ---- Live simulation (server-side sessions; the design itself is never modified) ----
+        add(tools, "simulation.live_start", "Start live simulation",
+                "Start a live (interactive) transient simulation of the current revision on the server. It keeps "
+                        + "running at timeScale simulated seconds per wall-clock second (default 0.01) until stopped "
+                        + "or idle for 60 s. For deterministic experiments start with paused=true, then use "
+                        + "simulation.live_input and simulation.live_control action=step. Traces are the probe "
+                        + "parts (probe-voltage, probe-current, probe-logic) or the first nets.",
+                Kind.SESSION, List.of(req("projectId", UUID_SCHEMA),
+                        opt("timeScale", Map.of("type", "number", "minimum", 1e-7, "maximum", 10)),
+                        opt("timeStepS", Map.of("type", "number", "exclusiveMinimum", 0)),
+                        opt("zeroInitialConditions", Map.of("type", "boolean")),
+                        opt("paused", Map.of("type", "boolean"))),
+                args -> liveSummary(api.startLive(args.uuid("projectId"), new LiveStart(args.optionalNumber("timeStepS"),
+                        args.optionalNumber("timeScale"),
+                        args.has("zeroInitialConditions") ? args.bool("zeroInitialConditions") : null,
+                        args.has("paused") ? args.bool("paused") : null)), 0));
+        add(tools, "simulation.live_state", "Live simulation state",
+                "Poll a live session: status, simulated time, node voltages, part states (LEDs lit, buzzers "
+                        + "sounding, switch positions, probe readings), alerts (LED overcurrent, resistor "
+                        + "overpower, short circuits) plus the events and waveform samples after the sinceEvent/"
+                        + "sinceSample cursors (pass back lastEvent/lastSample). Samples are thinned to maxSamples "
+                        + "(default 50).",
+                Kind.READ, List.of(req("sessionId", UUID_SCHEMA),
+                        opt("sinceEvent", Map.of("type", "integer", "minimum", 0)),
+                        opt("sinceSample", Map.of("type", "integer", "minimum", 0)),
+                        opt("maxSamples", Map.of("type", "integer", "minimum", 0, "maximum", 2000))),
+                args -> liveSummary(api.liveFrame(args.uuid("sessionId"),
+                        args.has("sinceEvent") ? args.longValue("sinceEvent") : 0,
+                        args.has("sinceSample") ? args.longValue("sinceSample") : 0),
+                        args.integer("maxSamples", 0, 2000, 50)));
+        add(tools, "simulation.live_input", "Interact with live simulation",
+                "Operate an interactive part in a running live session, like a user clicking it: toggle/open/close "
+                        + "a switch, press/release a push button, high/low/toggle a logic input. The change takes "
+                        + "effect on the next simulation step; it is not saved to the design.",
+                Kind.SESSION, List.of(req("sessionId", UUID_SCHEMA), req("reference", TEXT),
+                        req("action", Map.of("type", "string", "enum", LIVE_INPUTS))),
+                args -> liveSummary(api.liveInput(args.uuid("sessionId"), new LiveInput(args.string("reference"),
+                        args.choice("action", LIVE_INPUTS))), 0));
+        add(tools, "simulation.live_control", "Control live simulation",
+                "pause or resume a live session, step it by stepS simulated seconds (default one time step; works "
+                        + "while paused) or change its speed (timeScale simulated seconds per wall second).",
+                Kind.SESSION, List.of(req("sessionId", UUID_SCHEMA),
+                        req("action", Map.of("type", "string", "enum", LIVE_CONTROLS)),
+                        opt("timeScale", Map.of("type", "number", "minimum", 1e-7, "maximum", 10)),
+                        opt("stepS", Map.of("type", "number", "exclusiveMinimum", 0))),
+                args -> liveSummary(api.liveControl(args.uuid("sessionId"), new LiveControl(args.choice("action", LIVE_CONTROLS),
+                        args.optionalNumber("timeScale"), args.optionalNumber("stepS"))), 0));
+        add(tools, "simulation.live_stop", "Stop live simulation", "Stop a live session and free its resources.",
+                Kind.SESSION, List.of(req("sessionId", UUID_SCHEMA)), args -> {
+                    UUID sessionId = args.uuid("sessionId");
+                    api.stopLive(sessionId);
+                    return Map.of("sessionId", sessionId, "stopped", true);
+                });
         if (!policy.allowMutations()) {
             return List.copyOf(tools);
         }
@@ -406,6 +464,23 @@ public final class WorkbenchTools {
     private static ChangeResult trim(ChangeResult result, boolean includeSnapshot) {
         return includeSnapshot ? result : new ChangeResult(result.projectId(), result.baseRevision(), result.revision(),
                 result.applied(), result.changes(), result.created(), result.diagnostics(), null);
+    }
+
+    /** A live frame with its samples evenly thinned to at most maxSamples (always keeping the latest). */
+    static LiveFrame liveSummary(LiveFrame frame, int maxSamples) {
+        var samples = frame.samples();
+        if (samples.size() > maxSamples) {
+            var kept = new ArrayList<LiveSampleView>();
+            for (int i = 0; i < maxSamples; i++) {
+                kept.add(samples.get(maxSamples == 1 ? samples.size() - 1
+                        : (int) Math.round(i * (samples.size() - 1.0) / (maxSamples - 1))));
+            }
+            samples = kept;
+        }
+        return new LiveFrame(frame.sessionId(), frame.projectId(), frame.revision(), frame.status(), frame.message(),
+                frame.timeScale(), frame.timeStepS(), frame.simTimeS(), frame.steps(), frame.lagging(),
+                frame.lastEvent(), frame.lastSample(), frame.nodeVoltages(), frame.parts(), frame.alerts(),
+                frame.events(), frame.traces(), List.copyOf(samples), frame.warnings());
     }
 
     static SimulationReport downsample(SimulationReport report, int maxPoints) {
@@ -633,6 +708,14 @@ public final class WorkbenchTools {
             String value = optionalString(key);
             if (value == null || value.isBlank()) {
                 throw new IllegalArgumentException(key + " must be a non-blank string");
+            }
+            return value;
+        }
+
+        String choice(String key, List<String> allowed) {
+            String value = string(key);
+            if (!allowed.contains(value)) {
+                throw new IllegalArgumentException(key + " must be one of " + allowed);
             }
             return value;
         }

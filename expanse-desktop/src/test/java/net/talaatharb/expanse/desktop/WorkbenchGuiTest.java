@@ -310,6 +310,51 @@ class WorkbenchGuiTest extends FxRobot {
         });
     }
 
+    @Test
+    void liveSimulationRespondsToButtonsAndSwitches() throws Exception {
+        menuItem("New from sample...");
+        if (lookup(button("Don't save")).tryQuery().isPresent()) {
+            clickButton("Don't save");
+        }
+        settle();
+        WaitForAsyncUtils.waitFor(10, TimeUnit.SECONDS, () -> lookup(".dialog-pane .combo-box").tryQuery().isPresent());
+        interact(() -> lookup(".dialog-pane .combo-box").queryComboBox().getSelectionModel()
+                .select("Interactive live demo"));
+        clickButton("OK");
+        settle();
+        clickOn("#live-run");
+        WaitForAsyncUtils.waitFor(15, TimeUnit.SECONDS, () -> livePart("D1") != null);
+        assertThat(lookup("#live-panel").tryQuery()).isPresent();
+        assertThat(livePart("D1").active()).isFalse();
+
+        moveTo(screen(component("B1").xMm(), component("B1").yMm()));
+        press(javafx.scene.input.MouseButton.PRIMARY);
+        WaitForAsyncUtils.waitFor(10, TimeUnit.SECONDS, () -> livePart("D1").active());
+        assertThat(livePart("PI").level()).isBetween(0.01, 0.02);
+        release(javafx.scene.input.MouseButton.PRIMARY);
+        WaitForAsyncUtils.waitFor(10, TimeUnit.SECONDS, () -> !livePart("D1").active());
+
+        clickOn(screen(component("S1").xMm(), component("S1").yMm()));
+        WaitForAsyncUtils.waitFor(10, TimeUnit.SECONDS, () -> livePart("BZ1").active());
+        assertThat(livePart("PL").text()).isEqualTo("H");
+        WaitForAsyncUtils.waitFor(10, TimeUnit.SECONDS, () -> fx(() -> app.schematicView().live().events())
+                .stream().anyMatch(e -> e.message().equals("S1 closed")));
+        assertThat(project().components()).as("live clicks never edit the design")
+                .filteredOn(c -> c.reference().equals("S1")).allSatisfy(c ->
+                        assertThat(c.properties().get("state")).isEqualTo("open"));
+
+        clickOn("#live-pause");
+        WaitForAsyncUtils.waitFor(10, TimeUnit.SECONDS, () -> fx(() -> app.schematicView().live().paused()));
+        clickOn("#live-run");
+        settle();
+        assertThat(fx(() -> app.schematicView().live().active())).isFalse();
+        assertThat(lookup("#live-panel").tryQuery()).isEmpty();
+    }
+
+    private static net.talaatharb.expanse.dto.ApiModels.LivePartView livePart(String reference) throws Exception {
+        return fx(() -> app.schematicView().live().part(reference));
+    }
+
     // ---- Helpers ----
 
     private void menuItem(String text) throws Exception {

@@ -84,7 +84,7 @@
       "required": ["id", "version", "name", "kind", "pins", "parameters", "footprint", "body"],
       "properties": {
         "id": {"$ref": "#/$defs/text"}, "version": {"$ref": "#/$defs/text"}, "name": {"$ref": "#/$defs/text"},
-        "kind": {"enum": ["resistor", "capacitor", "inductor", "voltage-source", "power-rail", "ground", "switch", "npn", "pnp", "nmos", "pmos", "diode", "led", "opamp", "logic-input", "logic-clock", "logic-and", "logic-or", "logic-nand", "logic-nor", "logic-xor", "logic-not", "logic-74hc00", "logic-74hc04", "logic-74hc08", "logic-74hc32", "logic-74hc86", "logic-74hc74", "logic-dff", "logic-jkff", "logic-tff", "logic-srlatch", "logic-74hc107", "timer-555", "generic"]},
+        "kind": {"enum": ["resistor", "capacitor", "inductor", "voltage-source", "power-rail", "ground", "switch", "npn", "pnp", "nmos", "pmos", "diode", "led", "opamp", "logic-input", "logic-clock", "logic-and", "logic-or", "logic-nand", "logic-nor", "logic-xor", "logic-not", "logic-74hc00", "logic-74hc04", "logic-74hc08", "logic-74hc32", "logic-74hc86", "logic-74hc74", "logic-dff", "logic-jkff", "logic-tff", "logic-srlatch", "logic-74hc107", "timer-555", "push-button", "buzzer", "probe-voltage", "probe-current", "probe-logic", "generic"]},
         "pins": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/pinDefinition"}},
         "parameters": {"type": "array", "items": {"$ref": "#/$defs/parameterDefinition"}},
         "footprint": {"$ref": "#/$defs/footprint"},

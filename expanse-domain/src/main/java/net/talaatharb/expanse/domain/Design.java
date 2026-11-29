@@ -21,7 +21,8 @@ public final class Design {
             "logic-clock", "logic-and",
             "logic-or", "logic-nand", "logic-nor", "logic-xor", "logic-not", "logic-74hc00", "logic-74hc04",
             "logic-74hc08", "logic-74hc32", "logic-74hc86", "logic-74hc74", "logic-dff", "logic-jkff", "logic-tff",
-            "logic-srlatch", "logic-74hc107", "timer-555", GENERIC_KIND);
+            "logic-srlatch", "logic-74hc107", "timer-555", "push-button", "buzzer", "probe-voltage", "probe-current",
+            "probe-logic", GENERIC_KIND);
     public static final Set<Integer> ROTATIONS = Set.of(0, 90, 180, 270);
     public static final Set<String> LAYERS = Set.of("top", "bottom");
     private static final Pattern COLOR = Pattern.compile("^#[0-9a-fA-F]{6}$");

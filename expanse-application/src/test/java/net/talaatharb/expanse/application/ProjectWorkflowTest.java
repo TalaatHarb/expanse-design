@@ -285,7 +285,8 @@ class ProjectWorkflowTest {
         assertThat(snapshot.revision()).isEqualTo(1);
         assertThat(snapshot.components()).extracting(ComponentView::kind)
                 .containsExactlyInAnyOrderElementsOf(Design.KINDS.stream().filter(k -> !k.startsWith("logic-") && !k.equals(Design.GENERIC_KIND)
-                                && !k.equals("timer-555"))
+                                && !java.util.Set.of("timer-555", "push-button", "buzzer").contains(k)
+                                && !k.startsWith("probe-"))
                         .flatMap(k -> k.equals("resistor") ? java.util.stream.Stream.of(k, k) : java.util.stream.Stream.of(k))
                         .toList());
         assertThat(snapshot.board().placements()).hasSize(13);
@@ -424,7 +425,7 @@ class ProjectWorkflowTest {
 
     @Test
     void searchExposesKindsParametersAndReadiness() {
-        assertThat(service.search("")).hasSize(34);
+        assertThat(service.search("")).hasSize(39);
         assertThat(service.search("74hc")).hasSize(7);
         assertThat(service.search("mos")).extracting(DefinitionView::kind).containsExactlyInAnyOrder("nmos", "pmos");
         assertThat(service.search("ground")).singleElement().satisfies(d -> assertThat(d.pcbReady()).isFalse());

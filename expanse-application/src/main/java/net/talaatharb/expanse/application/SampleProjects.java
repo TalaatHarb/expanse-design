@@ -47,7 +47,7 @@ public final class SampleProjects {
 
     private static Map<String, Sample> build() {
         Map<String, Sample> samples = new LinkedHashMap<>();
-        for (Sample s : List.of(rlc(), bjt(), opamp(), logic(), timer(), complex())) {
+        for (Sample s : List.of(rlc(), bjt(), opamp(), logic(), timer(), interactive(), complex())) {
             samples.put(s.view().id(), s);
         }
         return samples;
@@ -325,6 +325,44 @@ public final class SampleProjects {
                 "A 9 V comparator circuit: when the sensor divider (R1/R2, R2 standing in for a light-dependent "
                         + "resistor) falls below the reference (R3/R4), the op-amp output turns Q1 on and lights the "
                         + "alarm LED. Includes decoupling, a ground pour, autorouted copper and silkscreen.");
+    }
+
+    /** Push button, toggle switch, buzzer and probes for the live simulation (Simulate > Run live). */
+    private static Sample interactive() {
+        Ops o = new Ops();
+        o.place("builtin.dc-source", "V1", 2, 14, 0, "voltage", "5");
+        o.place("builtin.push-button", "B1", 10, 4, 0);
+        o.place("builtin.probe-current", "PI", 18, 4, 0);
+        o.place("builtin.resistor", "R1", 26, 4, 0, "resistance", "220");
+        o.place("builtin.led", "D1", 34, 10, 90, "color", "red");
+        o.place("builtin.probe-voltage", "PV", 40, 6, 0);
+        o.place("builtin.switch-spst", "S1", 10, 24, 0, "state", "open");
+        o.place("builtin.buzzer", "BZ1", 26, 28, 90);
+        o.place("builtin.probe-logic", "PL", 32, 22, 0);
+        o.place("builtin.ground", "GND1", 18, 36, 0);
+        o.wire("V1.1", "B1.1", "VCC");
+        o.wire("B1.2", "PI.1", "BTN");
+        o.wire("PI.2", "R1.1", "SENSE");
+        o.wire("R1.2", "D1.1", "LED_A");
+        o.wire("PV.1", "D1.1", null);
+        o.wire("D1.2", "GND1.1", "GND");
+        o.wire("B1.1", "S1.1", null);
+        o.wire("S1.2", "BZ1.1", "BUZZ");
+        o.wire("PL.1", "BZ1.1", null);
+        o.wire("BZ1.2", "GND1.1", null);
+        o.wire("V1.2", "GND1.1", null);
+        o.board(60, 45);
+        o.foot("V1", 9, 22, 90);
+        o.foot("B1", 22, 34, 0);
+        o.foot("R1", 38, 34, 0);
+        o.foot("D1", 52, 34, 0);
+        o.foot("S1", 22, 12, 0);
+        o.foot("BZ1", 44, 15, 0);
+        o.finish("LIVE DEMO", 60, 45);
+        return o.sample("live-interactive", "Interactive live demo",
+                "Start Simulate > Run live, then hold the push button B1 to light the LED (the current probe PI "
+                        + "and voltage probe PV show the LED current and voltage) and flip S1 to sound the buzzer "
+                        + "(the logic probe PL follows it).");
     }
 
     /** Collects operations with schematic coordinates in 2.54 mm grid units. */
