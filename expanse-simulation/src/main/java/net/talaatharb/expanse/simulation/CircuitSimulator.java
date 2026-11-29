@@ -44,6 +44,11 @@ public final class CircuitSimulator {
     static final double TIMER_RESET_PULLUP_OHMS = 100e3;
     static final double TIMER_RESET_VOLTS = 0.7;
     private static final int LOGIC_SETTLE_PASSES = 50;
+    /** Zener reverse current at exactly -zenerVoltage (SPICE IBV). */
+    static final double ZENER_KNEE_CURRENT = 1e-3;
+    static final double REGULATOR_OHMS = 0.01;
+    static final double LM317_REFERENCE_VOLTS = 1.25;
+    private static final double REGULATOR_SMOOTHING_VOLTS = 0.05;
 
     public record SwitchEvent(String reference, double timeS, String state) {
     }
@@ -191,7 +196,20 @@ public final class CircuitSimulator {
          * Shockley junction written relative to a reference point so steep LEDs stay within the exponent limit:
          * {@code i = iRef * (exp((v - vRef) / nVt) - exp(-vRef / nVt))}. A plain diode has vRef = 0 and iRef = Is.
          */
-        record Diode(Component component, int a, int k, double iRef, double vRef, double nVt) implements Element {
+        record Diode(Component component, int a, int k, double iRef, double vRef, double nVt, double breakdown)
+                implements Element {
+            Diode(Component component, int a, int k, double iRef, double vRef, double nVt) {
+                this(component, a, k, iRef, vRef, nVt, Double.POSITIVE_INFINITY);
+            }
+        }
+
+        /**
+         * Linear regulator: a pass element from IN to OUT that holds OUT at {@code ref + offset} (78xx: GND + Vout,
+         * LM317: ADJ + 1.25 V) behind {@link #REGULATOR_OHMS}, smoothly limited to {@code IN - dropout}. The
+         * reference pin draws no current.
+         */
+        record Regulator(Component component, int in, int ref, int out, double offset, double dropout)
+                implements Element {
         }
 
         /**
@@ -350,6 +368,21 @@ public final class CircuitSimulator {
                         elements.add(new Element.Diode(c, p.get("1"), p.get("2"), positive(c, "saturationCurrent"),
                                 0, positive(c, "emissionCoefficient") * VT));
                     }
+                    case "zener" -> {
+                        nonlinear = true;
+                        elements.add(new Element.Diode(c, p.get("1"), p.get("2"), positive(c, "saturationCurrent"),
+                                0, positive(c, "emissionCoefficient") * VT, positive(c, "zenerVoltage")));
+                    }
+                    case "regulator-78xx" -> {
+                        nonlinear = true;
+                        elements.add(new Element.Regulator(c, p.get("1"), p.get("2"), p.get("3"),
+                                positive(c, "outputVoltage"), positive(c, "dropoutVoltage")));
+                    }
+                    case "regulator-lm317" -> {
+                        nonlinear = true;
+                        elements.add(new Element.Regulator(c, p.get("3"), p.get("1"), p.get("2"),
+                                LM317_REFERENCE_VOLTS, positive(c, "dropoutVoltage")));
+                    }
                     case "led" -> {
                         nonlinear = true;
                         elements.add(new Element.Diode(c, p.get("1"), p.get("2"), LED_REFERENCE_CURRENT,
@@ -424,8 +457,10 @@ public final class CircuitSimulator {
         String models() {
             return "R, C, L and DC sources ideal; switch = onResistance or 1 pS; BJT Ebers-Moll transport "
                     + "(betaR=1, no capacitances); MOSFET Shichman-Hodges level 1 (lambda=0); "
-                    + "diode/LED Shockley (no series resistance, breakdown or capacitance; LED Is from forwardVoltage "
-                    + "at 20 mA); op-amp tanh-limited open-loop gain to the supply rails behind outputResistance; "
+                    + "diode/LED Shockley (no series resistance or capacitance; LED Is from forwardVoltage "
+                    + "at 20 mA; Zener breakdown exponential with 1 mA at zenerVoltage); linear regulators hold "
+                    + "OUT at GND + outputVoltage (78xx) or ADJ + 1.25 V (LM317), limited to IN - dropoutVoltage, "
+                    + "behind " + REGULATOR_OHMS + " ohm with no quiescent current; op-amp tanh-limited open-loop gain to the supply rails behind outputResistance; "
                     + "logic outputs " + (int) LOGIC_OUTPUT_OHMS + " ohm to supply/GND, inputs switch at half "
                     + "supply and are sampled once per time step; 555 timer behavioural (5k/10k CTRL divider, comparator latch "
                     + "sampled once per time step, " + (int) TIMER_SWITCH_OHMS + " ohm OUT/DIS switches); "
@@ -656,6 +691,8 @@ public final class CircuitSimulator {
                     conductance(a, d.a(), d.k(), GMIN);
                     nonlinear(a, rhs, x, new int[]{d.a(), d.k()}, voltages -> diode(d, voltages));
                 }
+                case Element.Regulator r -> nonlinear(a, rhs, x, new int[]{r.in(), r.ref(), r.out()},
+                        voltages -> regulator(r, voltages));
                 case Element.OpAmp o when o == forcedOpAmp ->
                         conductance(a, o.out(), forcedHigh ? o.vPlus() : o.vMinus(), 1 / o.rOut());
                 case Element.OpAmp o -> nonlinear(a, rhs, x, new int[]{o.inP(), o.inN(), o.out(), o.vPlus(),
@@ -805,8 +842,27 @@ public final class CircuitSimulator {
 
         /** Currents flowing into anode and cathode. */
         static double[] diode(Element.Diode d, double[] v) {
-            double i = d.iRef() * (limitedExp((v[0] - v[1] - d.vRef()) / d.nVt()) - Math.exp(-d.vRef() / d.nVt()));
+            double vd = v[0] - v[1];
+            double i = d.iRef() * (limitedExp((vd - d.vRef()) / d.nVt()) - Math.exp(-d.vRef() / d.nVt()));
+            if (Double.isFinite(d.breakdown())) {
+                i -= ZENER_KNEE_CURRENT * (limitedExp((-vd - d.breakdown()) / VT) - Math.exp(-d.breakdown() / VT));
+            }
             return new double[]{i, -i};
+        }
+
+        /** Currents flowing into IN, the reference pin (GND or ADJ) and OUT. */
+        static double[] regulator(Element.Regulator r, double[] v) {
+            double setpoint = v[1] + r.offset();
+            double ceiling = v[0] - r.dropout();
+            double target = ceiling - softplus(ceiling - setpoint);
+            target = v[1] + softplus(target - v[1]);
+            double intoOut = (v[2] - target) / REGULATOR_OHMS;
+            return new double[]{-intoOut, 0, intoOut};
+        }
+
+        private static double softplus(double x) {
+            double s = REGULATOR_SMOOTHING_VOLTS;
+            return x > 20 * s ? x : s * Math.log1p(Math.exp(x / s));
         }
 
         /** Currents flowing into IN+, IN-, OUT, V+ and V-. */
@@ -850,6 +906,11 @@ public final class CircuitSimulator {
                         yield new double[]{i[2], i[1], i[0]};
                     }
                     case Element.Diode d -> diode(d, new double[]{v(x, d.a()), v(x, d.k())});
+                    case Element.Regulator r -> {
+                        double[] i = regulator(r, new double[]{v(x, r.in()), v(x, r.ref()), v(x, r.out())});
+                        yield r.component().definition().kind().equals("regulator-lm317")
+                                ? new double[]{i[1], i[2], i[0]} : i;
+                    }
                     case Element.OpAmp o -> {
                         double[] i = opAmp(o, new double[]{v(x, o.inP()), v(x, o.inN()), v(x, o.out()),
                                 v(x, o.vPlus()), v(x, o.vMinus())});

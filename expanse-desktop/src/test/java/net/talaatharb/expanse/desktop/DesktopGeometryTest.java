@@ -28,6 +28,42 @@ class DesktopGeometryTest {
                 .isEqualTo(1);
     }
 
+    @Test
+    void boxSymbolPlacesEveryPinOnTheGridAndEditorHitTestingFindsOutlinesAndPads() {
+        var pins = List.of(new net.talaatharb.expanse.dto.ApiModels.PinSpec("1", "IN", true),
+                new net.talaatharb.expanse.dto.ApiModels.PinSpec("2", "OUT", true),
+                new net.talaatharb.expanse.dto.ApiModels.PinSpec("3", "GND", true));
+        var box = SymbolDrawing.box(pins);
+        assertThat(box.pins()).extracting(p -> p.number()).containsExactly("1", "2", "3");
+        assertThat(box.pins()).allSatisfy(p -> {
+            assertThat(SymbolDrawing.snap(p.xMm(), SymbolDrawing.PIN_GRID)).isEqualTo(p.xMm());
+            assertThat(SymbolDrawing.snap(p.yMm(), SymbolDrawing.PIN_GRID)).isEqualTo(p.yMm());
+        });
+        assertThat(box.shapes().getFirst().type()).isEqualTo("rect");
+        assertThat(box.shapes()).filteredOn(s -> s.type().equals("text")).extracting(s -> s.text())
+                .containsExactly("IN", "OUT", "GND");
+
+        var rect = box.shapes().getFirst();
+        assertThat(SymbolDrawing.hit(box.shapes(), rect.x1(), rect.y1() + 0.3, 0.5)).as("on the body's left edge").isZero();
+        assertThat(SymbolDrawing.hit(List.of(rect), 0, 0, 0.5)).as("inside a rectangle is not its outline")
+                .isEqualTo(-1);
+        var circle = new net.talaatharb.expanse.dto.ApiModels.SymbolShapeSpec("circle", 0, 0, 2, 0, "");
+        assertThat(SymbolDrawing.distance(circle, 0, 2.1)).isCloseTo(0.1, within(1e-9));
+        var moved = SymbolDrawing.moved(circle, 1, -1);
+        assertThat(moved).extracting(s -> s.x1(), s -> s.y1(), s -> s.x2(), s -> s.y2())
+                .containsExactly(1.0, -1.0, 3.0, -1.0);
+        assertThat(SymbolDrawing.snap(1.3, SymbolDrawing.FINE_GRID)).isEqualTo(1.27);
+
+        var pads = List.of(new net.talaatharb.expanse.dto.ApiModels.PadSpec("1", 0, 0, 1.6, 1.6, 0.8),
+                new net.talaatharb.expanse.dto.ApiModels.PadSpec("2", 0, 2.54, 1.6, 1.6, 0.8));
+        assertThat(FootprintEditorPane.padAt(pads, 0.5, 2.9)).isEqualTo(1);
+        assertThat(FootprintEditorPane.padAt(pads, 3, 3)).isEqualTo(-1);
+        var next = FootprintEditorPane.nextPad(pads, pins);
+        assertThat(next).extracting(p -> p.number(), p -> p.xMm(), p -> p.yMm()).containsExactly("3", 0.0, 5.08);
+        assertThatThrownBy(() -> FootprintEditorPane.nextPad(List.of(pads.get(0), pads.get(1), next), pins))
+                .hasMessageContaining("Every pin");
+    }
+
     private static ComponentView component(String kind, int rotation, String... pins) {
         var pinViews = java.util.Arrays.stream(pins).map(n -> new PinView(UUID.randomUUID(), n, n, true)).toList();
         return new ComponentView(UUID.randomUUID(), UUID.randomUUID(), "X1", "d", "1", kind, kind, 10, 20, rotation,

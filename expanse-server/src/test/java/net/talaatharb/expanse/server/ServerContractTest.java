@@ -36,8 +36,8 @@ class ServerContractTest {
 
     @Test
     void feignClientAndControllerShareAWorkingRevisionedContract() {
-        assertThat(client.search("")).hasSize(39);
-        assertThat(client.search("74hc")).hasSize(7);
+        assertThat(client.search("")).hasSize(44);
+        assertThat(client.search("74hc")).hasSize(9);
         assertThat(client.search("resistor")).hasSize(1);
         assertThat(client.samples()).extracting(SampleView::id).containsExactly("basic-rlc", "bjt-led-switch",
                 "opamp-amplifier", "logic-half-adder", "timer-555-blinker", "live-interactive",
@@ -251,7 +251,7 @@ class ServerContractTest {
 
         var custom = client.applyChanges(project.id(), new ChangeSet(5, List.of(
                 new DefinePartOp(new PartSpec("probe", null, "Probe", null, List.of(new PinSpec("1", "TIP", true)),
-                        null, null, null, 0, 0, null)),
+                        null, null, null, 0, 0, null, null)),
                 new PlaceOp("project.probe", "TP1", 30, 10, null, null, null),
                 new DrawWireOp(null, "TP1.TIP", "OUT", List.of(new PointView(30, 0), new PointView(30, 5)), null))));
         assertThat(custom.snapshot().parts()).extracting(PartSpec::id).containsExactly("project.probe");

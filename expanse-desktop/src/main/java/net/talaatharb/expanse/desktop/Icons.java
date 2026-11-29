@@ -4,6 +4,9 @@ import java.util.Map;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.ButtonBase;
+import javafx.scene.control.Control;
+import javafx.scene.control.Labeled;
+import javafx.scene.control.Tooltip;
 import javafx.scene.control.Menu;
 import javafx.scene.control.MenuBar;
 import javafx.scene.control.MenuItem;
@@ -102,7 +105,11 @@ final class Icons {
         return icon;
     }
 
-    /** Adds icons to every listed button, toggle button and check box text below {@code root}. */
+    /**
+     * Adds icons to every listed button, toggle button and check box text below {@code root} and gives controls
+     * screen-reader text: tooltips become the accessible help, and symbol-only or symbol-prefixed labels
+     * ("\u2715", "\u25b6 Run live") get a spoken name.
+     */
     static void decorate(Parent root) {
         decorateNode(root);
     }
@@ -114,9 +121,37 @@ final class Icons {
                 button.setGraphic(icon(code));
             }
         }
+        if (node instanceof Control control) {
+            describe(control);
+        }
         if (node instanceof Parent parent) {
             parent.getChildrenUnmodifiable().forEach(Icons::decorateNode);
         }
+    }
+
+    static void describe(Control control) {
+        Tooltip tooltip = control.getTooltip();
+        if (tooltip != null && control.getAccessibleHelp() == null) {
+            control.setAccessibleHelp(tooltip.getText());
+        }
+        if (control instanceof Labeled labeled && control.getAccessibleText() == null) {
+            String text = labeled.getText() == null ? "" : labeled.getText().strip();
+            String spoken = spokenText(text);
+            if (spoken.isEmpty() && tooltip != null) {
+                control.setAccessibleText(tooltip.getText());
+            } else if (!spoken.equals(text)) {
+                control.setAccessibleText(spoken);
+            }
+        }
+    }
+
+    /** The label without leading pictographs such as "\u25b6". */
+    static String spokenText(String text) {
+        int start = 0;
+        while (start < text.length() && !Character.isLetterOrDigit(text.codePointAt(start))) {
+            start += Character.charCount(text.codePointAt(start));
+        }
+        return text.substring(start).strip();
     }
 
     static void decorate(MenuBar bar) {

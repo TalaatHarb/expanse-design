@@ -65,6 +65,11 @@ final class SchematicClipboard {
 
     /** Plans pasting {@code clip} into {@code target} shifted by {@code dx}/{@code dy} millimetres. */
     static Paste paste(Clip clip, Snapshot target, double dx, double dy) {
+        return paste(clip, target, dx, dy, null);
+    }
+
+    /** As {@link #paste(Clip, Snapshot, double, double)}, placing the components on {@code sheetId}. */
+    static Paste paste(Clip clip, Snapshot target, double dx, double dy, UUID sheetId) {
         var operations = new ArrayList<Operation>();
         var known = new HashSet<String>();
         if (target.parts() != null) {
@@ -82,7 +87,7 @@ final class SchematicClipboard {
             references.add(reference);
             c.pins().forEach(p -> pinSelectors.put(p.id(), reference + "." + p.number()));
             operations.add(new PlaceOp(c.definitionId(), reference, c.xMm() + dx, c.yMm() + dy, c.rotation(),
-                    new LinkedHashMap<>(c.properties()), null));
+                    new LinkedHashMap<>(c.properties()), sheetId));
         }
         var connectedPins = new HashSet<UUID>();
         for (NetView net : clip.nets()) {

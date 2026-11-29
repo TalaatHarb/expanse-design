@@ -152,7 +152,7 @@ class ProjectWorkflowTest {
         var pins = List.of(new PinSpec("1", "VCC", true), new PinSpec("2", "OUT", true), new PinSpec("3", "GND", true));
         var pads = List.of(new PadSpec("1", -2.54, 0, 1.6, 1.6, 0.8), new PadSpec("2", 0, 0, 1.6, 1.6, 0.8),
                 new PadSpec("3", 2.54, 0, 1.6, 1.6, 0.8));
-        var sensor = new PartSpec("sensor", null, "Sensor", null, pins, null, null, pads, 8, 4, null);
+        var sensor = new PartSpec("sensor", null, "Sensor", null, pins, null, null, pads, 8, 4, null, null);
         var defined = service.apply(id, new ChangeSet(0, List.of(new DefinePartOp(sensor),
                 new PlaceOp("project.sensor", "U1", 40, 0, 0, null, null),
                 new PlaceOp("builtin.dc-source", "V1", 0, 0, 0, Map.of("voltage", "9"), null),
@@ -176,7 +176,7 @@ class ProjectWorkflowTest {
         UUID vccPin = defined.snapshot().components().stream().filter(c -> c.reference().equals("U1")).findFirst()
                 .orElseThrow().pins().getFirst().id();
         var schematicOnly = new PartSpec("project.sensor", "2", "Sensor", null, List.of(pins.get(0), pins.get(1),
-                new PinSpec("4", "EN", false)), null, null, null, 0, 0, null);
+                new PinSpec("4", "EN", false)), null, null, null, 0, 0, null, null);
         var redefined = service.apply(id, new ChangeSet(1, List.of(new DefinePartOp(schematicOnly)))).snapshot();
         var u1 = redefined.components().stream().filter(c -> c.reference().equals("U1")).findFirst().orElseThrow();
         assertThat(u1.pins()).extracting(PinView::number).containsExactly("1", "2", "4");
@@ -192,17 +192,50 @@ class ProjectWorkflowTest {
         assertThat(removed.snapshot().parts()).isEmpty();
 
         var badResistor = new PartSpec("my-r", null, "My R", "resistor", List.of(new PinSpec("1", "A", true),
-                new PinSpec("2", "B", true)), List.of(), null, null, 0, 0, null);
+                new PinSpec("2", "B", true)), List.of(), null, null, 0, 0, null, null);
         assertThatThrownBy(() -> service.apply(id, new ChangeSet(3, List.of(new DefinePartOp(badResistor)))))
                 .isInstanceOfSatisfying(DesignException.class, e -> assertThat(e.getMessage()).contains("resistance"));
         var resistance = new ComponentLibrary().get("builtin.resistor").parameters().getFirst();
         var goodResistor = new PartSpec("my-r", null, "My R", "resistor", badResistor.pins(),
                 List.of(new ParameterView(resistance.name(), resistance.unit(), "47k", List.of())), null, null, 0, 0,
-                null);
+                null, null);
         var placed = service.apply(id, new ChangeSet(3, List.of(new DefinePartOp(goodResistor),
                 new PlaceOp("project.my-r", "R9", 0, 40, 0, null, null))));
         assertThat(placed.snapshot().components()).anyMatch(c -> c.reference().equals("R9")
                 && c.kind().equals("resistor") && c.properties().get("resistance").equals("47k"));
+    }
+
+    @Test
+    void drawnSymbolsAreSavedWithThePartAndMustPlaceEveryPin() {
+        UUID id = project.id();
+        var pins = List.of(new PinSpec("1", "IN", true), new PinSpec("2", "OUT", true));
+        var symbol = new SymbolSpec(List.of(new SymbolShapeSpec("rect", -2.54, -2.54, 2.54, 2.54, null),
+                new SymbolShapeSpec("circle", 0, 0, 1, 0, ""), new SymbolShapeSpec("text", 0, -3, 0, -3, "AMP")),
+                List.of(new SymbolPinSpec("1", -5.08, 0), new SymbolPinSpec("2", 5.08, 0)));
+        var amp = new PartSpec("amp", null, "Amp", null, pins, null, null, null, 0, 0, null, symbol);
+        var result = service.apply(id, new ChangeSet(0, List.of(new DefinePartOp(amp),
+                new PlaceOp("project.amp", "U1", 0, 0, 0, null, null))));
+        assertThat(result.snapshot().parts()).singleElement().satisfies(p -> {
+            assertThat(p.symbol().pins()).extracting(SymbolPinSpec::number).containsExactly("1", "2");
+            assertThat(p.symbol().shapes()).extracting(SymbolShapeSpec::text).containsExactly("", "", "AMP");
+        });
+        String saved = service.exportProject(id).json();
+        assertThat(saved).contains("\"symbol\"");
+        assertThat(json.read(saved)).isEqualTo(repository.get(id));
+        assertThat(json.write(json.read(saved))).isEqualTo(saved);
+
+        var missingPin = new PartSpec("amp", "2", "Amp", null, pins, null, null, null, 0, 0, null,
+                new SymbolSpec(symbol.shapes(), List.of(new SymbolPinSpec("1", -5.08, 0))));
+        assertThatThrownBy(() -> service.apply(id, new ChangeSet(1, List.of(new DefinePartOp(missingPin)))))
+                .isInstanceOf(DesignException.class).hasMessageContaining("Symbol pins");
+        var textOnLine = new PartSpec("amp", "2", "Amp", null, pins, null, null, null, 0, 0, null,
+                new SymbolSpec(List.of(new SymbolShapeSpec("line", 0, 0, 1, 1, "x")), symbol.pins()));
+        assertThatThrownBy(() -> service.apply(id, new ChangeSet(1, List.of(new DefinePartOp(textOnLine)))))
+                .isInstanceOf(DesignException.class);
+        var plain = service.apply(id, new ChangeSet(1, List.of(new DefinePartOp(new PartSpec("amp", "2", "Amp", null,
+                pins, null, null, null, 0, 0, null, null))))).snapshot();
+        assertThat(plain.parts().getFirst().symbol()).isNull();
+        assertThat(service.exportProject(id).json()).doesNotContain("\"symbol\"");
     }
 
     @Test
@@ -264,6 +297,52 @@ class ProjectWorkflowTest {
                 new PlaceNetLabelOp("Y", "R2.1", "IN", 0.0, 0.0))))).isInstanceOf(DesignException.class);
     }
 
+    @Test
+    void sheetsAreAddedRenamedAndDeletedAndEqualLabelsConnectPinsAcrossSheets() {
+        UUID id = project.id();
+        var added = service.apply(id, new ChangeSet(0, List.of(new AddSheetOp("Power"))));
+        UUID power = added.created().getFirst().id();
+        assertThat(service.get(id).sheets()).extracting(SheetView::name).containsExactly("Main", "Power");
+        assertThatThrownBy(() -> service.apply(id, new ChangeSet(1, List.of(new AddSheetOp("power")))))
+                .isInstanceOf(DesignException.class);
+
+        service.apply(id, new ChangeSet(1, List.of(
+                new PlaceOp("builtin.resistor", "R1", 0, 0, 0, null, null),
+                new PlaceOp("builtin.resistor", "R2", 20, 0, 0, null, null),
+                new PlaceOp("builtin.dc-source", "V1", 0, 0, 0, null, power),
+                new DrawWireOp("R1.2", "R2.1", null, List.of(), "MID"),
+                new PlaceNetLabelOp("VIN", "R1.1", null, null, null),
+                new PlaceNetLabelOp("VIN", "V1.+", null, null, null),
+                new PlaceNetLabelOp("VIN", null, "VIN", 5.0, 5.0, "power"))));
+        var vin = net(id, "VIN");
+        assertThat(vin.pinIds()).hasSize(2);
+        assertThat(vin.labels()).extracting(NetLabelView::sheetId).containsExactlyInAnyOrder(
+                service.get(id).sheets().getFirst().id(), power, power);
+        assertThat(net(id, "MID").wires()).singleElement()
+                .satisfies(w -> assertThat(w.sheetId()).isEqualTo(service.get(id).sheets().getFirst().id()));
+        assertThatThrownBy(() -> service.apply(id, new ChangeSet(2, List.of(new DrawWireOp("R2.2", "V1.-", null,
+                List.of(), null))))).isInstanceOf(DesignException.class).hasMessageContaining("different sheets");
+
+        String saved = service.exportProject(id).json();
+        assertThat(json.write(json.read(saved))).isEqualTo(saved);
+
+        service.apply(id, new ChangeSet(2, List.of(new RenameSheetOp("Power", "Supply"),
+                new MoveToSheetOp(List.of("R2"), "Supply"))));
+        assertThat(service.get(id).sheets()).extracting(SheetView::name).containsExactly("Main", "Supply");
+        assertThat(net(id, "MID").pinIds()).hasSize(2);
+        assertThat(net(id, "MID").wires()).isEmpty();
+
+        assertThat(new DeleteSheetOp("Supply").destructive()).isTrue();
+        service.apply(id, new ChangeSet(3, List.of(new DeleteSheetOp("Supply"))));
+        var after = service.get(id);
+        assertThat(after.sheets()).extracting(SheetView::name).containsExactly("Main");
+        assertThat(after.components()).extracting(ComponentView::reference).containsExactly("R1");
+        assertThat(net(id, "VIN").pinIds()).hasSize(1);
+        assertThat(net(id, "VIN").labels()).hasSize(1);
+        assertThatThrownBy(() -> service.apply(id, new ChangeSet(4, List.of(new DeleteSheetOp("Main")))))
+                .isInstanceOf(DesignException.class);
+    }
+
     private NetView net(UUID projectId, String name) {
         return service.get(projectId).nets().stream().filter(n -> n.name().equals(name)).findFirst().orElseThrow();
     }
@@ -285,7 +364,8 @@ class ProjectWorkflowTest {
         assertThat(snapshot.revision()).isEqualTo(1);
         assertThat(snapshot.components()).extracting(ComponentView::kind)
                 .containsExactlyInAnyOrderElementsOf(Design.KINDS.stream().filter(k -> !k.startsWith("logic-") && !k.equals(Design.GENERIC_KIND)
-                                && !java.util.Set.of("timer-555", "push-button", "buzzer").contains(k)
+                                && !java.util.Set.of("timer-555", "push-button", "buzzer", "zener",
+                                        "regulator-78xx", "regulator-lm317").contains(k)
                                 && !k.startsWith("probe-"))
                         .flatMap(k -> k.equals("resistor") ? java.util.stream.Stream.of(k, k) : java.util.stream.Stream.of(k))
                         .toList());
@@ -425,8 +505,10 @@ class ProjectWorkflowTest {
 
     @Test
     void searchExposesKindsParametersAndReadiness() {
-        assertThat(service.search("")).hasSize(39);
-        assertThat(service.search("74hc")).hasSize(7);
+        assertThat(service.search("")).hasSize(44);
+        assertThat(service.search("74hc")).hasSize(9);
+        assertThat(service.search("regulator")).extracting(DefinitionView::kind)
+                .containsExactlyInAnyOrder("regulator-78xx", "regulator-lm317");
         assertThat(service.search("mos")).extracting(DefinitionView::kind).containsExactlyInAnyOrder("nmos", "pmos");
         assertThat(service.search("ground")).singleElement().satisfies(d -> assertThat(d.pcbReady()).isFalse());
         assertThat(service.capabilities()).allMatch(Capability::available);

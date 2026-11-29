@@ -29,7 +29,7 @@ class SchematicClipboardTest {
         var tee = new WireView(UUID.randomUUID(), r1b.id(), null, List.of(new PointView(15, 20)));
         var label = new NetLabelView(UUID.randomUUID(), r1a.id(), null);
         var part = new PartSpec("project.res", "1", "Res", "resistor", List.of(new PinSpec("1", "A", true)), List.of(),
-                null, List.of(), 0, 0, null);
+                null, List.of(), 0, 0, null, null);
         var snapshot = new Snapshot(UUID.randomUUID(), "p", 3, List.of(), List.of(r1, r2, r3), List.of(
                 new NetView(UUID.randomUUID(), "MID", List.of(r1b.id(), r2a.id()), List.of(internal, tee)),
                 new NetView(UUID.randomUUID(), "OUT", List.of(r2b.id(), r3a.id()), List.of(outgoing)),
@@ -53,6 +53,37 @@ class SchematicClipboardTest {
         var into = SchematicClipboard.paste(clip, otherProject, 0, 0);
         assertThat(into.operations().getFirst()).isEqualTo(new DefinePartOp(part));
         assertThat(into.references()).containsExactly("R1", "R2");
+    }
+
+    @Test
+    void sheetViewsKeepOnlyTheirPartsWiresAndLabelsAndMarkNetsSpanningSheets() {
+        UUID main = UUID.randomUUID(), power = UUID.randomUUID();
+        PinView ra = pin("1"), rb = pin("2"), va = pin("1");
+        var r1 = new ComponentView(UUID.randomUUID(), main, "R1", "builtin.resistor", "1", "R", "resistor", 0, 0, 0,
+                Map.of(), List.of(), true, List.of(ra, rb));
+        var v1 = new ComponentView(UUID.randomUUID(), power, "V1", "builtin.dc-source", "1", "V", "dc-source", 0, 0,
+                0, Map.of(), List.of(), true, List.of(va));
+        var vin = new NetView(UUID.randomUUID(), "VIN", List.of(ra.id(), va.id()), List.of(), List.of(
+                new NetLabelView(UUID.randomUUID(), ra.id(), null, main),
+                new NetLabelView(UUID.randomUUID(), va.id(), null, power)));
+        var local = new NetView(UUID.randomUUID(), "LOCAL", List.of(rb.id()), List.of(new WireView(UUID.randomUUID(),
+                rb.id(), null, List.of(new PointView(5, 5)), main)), List.of(
+                new NetLabelView(UUID.randomUUID(), rb.id(), null, main)));
+        var snapshot = new Snapshot(UUID.randomUUID(), "p", 1, List.of(new SheetView(main, "Main"),
+                new SheetView(power, "Power")), List.of(r1, v1), List.of(vin, local), null, List.of());
+
+        var onPower = SchematicPane.onSheet(snapshot, power);
+        assertThat(onPower.components()).containsExactly(v1);
+        assertThat(onPower.nets()).singleElement().satisfies(n -> {
+            assertThat(n.pinIds()).containsExactly(va.id());
+            assertThat(n.labels()).extracting(NetLabelView::sheetId).containsExactly(power);
+        });
+        assertThat(SchematicPane.onSheet(snapshot, main).nets()).extracting(NetView::name)
+                .containsExactly("VIN", "LOCAL");
+        assertThat(SchematicPane.globalNets(snapshot)).containsExactly(vin.id());
+        var clip = SchematicClipboard.copy(snapshot, List.of(r1.id()));
+        assertThat(SchematicClipboard.paste(clip, snapshot, 0, 0, power).operations().getFirst())
+                .isEqualTo(new PlaceOp("builtin.resistor", "R2", 0, 0, 0, Map.of(), power));
     }
 
     @Test

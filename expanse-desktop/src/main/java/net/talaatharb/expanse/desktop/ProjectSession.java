@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import net.talaatharb.expanse.api.WorkbenchApi;
 import net.talaatharb.expanse.connector.ConnectorException;
 import net.talaatharb.expanse.dto.ApiModels.*;
@@ -28,12 +29,19 @@ final class ProjectSession {
     }
 
     private final WorkbenchApi api;
+    private final Autosave autosave;
     private Snapshot snapshot;
     private Path file;
     private long savedRevision = -1;
+    private long autosavedRevision = -1;
 
     ProjectSession(WorkbenchApi api) {
+        this(api, null);
+    }
+
+    ProjectSession(WorkbenchApi api, Autosave autosave) {
         this.api = api;
+        this.autosave = autosave;
     }
 
     Snapshot snapshot() {
@@ -70,9 +78,66 @@ final class ProjectSession {
     }
 
     void close() {
+        discardAutosave();
         snapshot = null;
         file = null;
         savedRevision = -1;
+    }
+
+    /**
+     * Writes a recovery copy when the project has changes not saved to its file and the revision moved since the
+     * last copy; returns true when a copy was written.
+     */
+    boolean autosave() throws IOException {
+        if (autosave == null || !dirty() || snapshot.revision() == autosavedRevision) {
+            return false;
+        }
+        Document document = api.exportProject(snapshot.id());
+        autosave.write(snapshot.id(), snapshot.name(), snapshot.revision(), file, document.json());
+        autosavedRevision = snapshot.revision();
+        return true;
+    }
+
+    List<Autosave.Entry> pendingAutosaves() throws IOException {
+        return autosave == null ? List.of() : autosave.pending();
+    }
+
+    /**
+     * Reopens an interrupted session: the server copy when it is at least as new as the autosave, otherwise the
+     * autosaved document (imported, or replacing an older server copy). The original file is re-attached and the
+     * project stays dirty until it is saved.
+     */
+    Snapshot recover(Autosave.Entry entry) throws IOException {
+        OpenPlan plan = inspect(entry.document());
+        Snapshot opened;
+        if (plan.existing().isPresent() && plan.existing().get().revision() >= entry.revision()) {
+            opened = plan.existing().get();
+        } else if (plan.existing().isPresent()) {
+            opened = api.replaceDocument(entry.projectId(),
+                    new ReplaceDocument(plan.existing().get().revision(), plan.json()));
+        } else {
+            opened = api.importProject(new Document(plan.json()));
+        }
+        attach(opened, entry.originalFile(), -1);
+        autosavedRevision = -1;
+        return opened;
+    }
+
+    void discardAutosave(UUID projectId) throws IOException {
+        if (autosave != null) {
+            autosave.discard(projectId);
+        }
+    }
+
+    private void discardAutosave() {
+        if (snapshot != null) {
+            try {
+                discardAutosave(snapshot.id());
+            } catch (IOException e) {
+                // a stale copy only means an extra recovery prompt next time
+            }
+        }
+        autosavedRevision = -1;
     }
 
     ChangeResult apply(List<Operation> operations) {
@@ -145,6 +210,7 @@ final class ProjectSession {
         ProjectFiles.save(target, document.json());
         file = target.toAbsolutePath();
         savedRevision = snapshot.revision();
+        discardAutosave();
     }
 
     /** Reads a file and checks whether its project ID already exists on the server. */
@@ -183,6 +249,9 @@ final class ProjectSession {
     }
 
     private Snapshot attach(Snapshot opened, Path backingFile, long saved) {
+        if (snapshot != null && !snapshot.id().equals(opened.id())) {
+            discardAutosave();
+        }
         snapshot = opened;
         file = backingFile;
         savedRevision = saved;

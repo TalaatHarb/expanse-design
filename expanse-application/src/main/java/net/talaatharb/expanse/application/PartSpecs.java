@@ -41,9 +41,14 @@ public final class PartSpecs {
                 spec.body().color());
         String footprint = spec.footprintName() == null || spec.footprintName().isBlank() ? spec.name()
                 : spec.footprintName();
+        Design.Symbol symbol = spec.symbol() == null ? null : new Design.Symbol(
+                spec.symbol().shapes() == null ? List.of() : spec.symbol().shapes().stream()
+                        .map(s -> new Design.SymbolShape(s.type(), s.x1(), s.y1(), s.x2(), s.y2(), s.text())).toList(),
+                spec.symbol().pins() == null ? List.of() : spec.symbol().pins().stream()
+                        .map(p -> new Design.SymbolPin(p.number(), p.xMm(), p.yMm())).toList());
         var definition = new Definition(id(spec.id()), spec.version() == null || spec.version().isBlank() ? "1"
                 : spec.version(), spec.name(), kind, pins, parameters,
-                new Footprint(footprint, pads, spec.courtyardWidthMm(), spec.courtyardHeightMm()), body);
+                new Footprint(footprint, pads, spec.courtyardWidthMm(), spec.courtyardHeightMm()), body, symbol);
         if (!Design.GENERIC_KIND.equals(kind)) {
             requireCompatible(definition, library);
         }

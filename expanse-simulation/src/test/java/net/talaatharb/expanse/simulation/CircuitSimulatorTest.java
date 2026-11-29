@@ -330,6 +330,86 @@ class CircuitSimulatorTest {
         assertThat(result.nodeVoltages().get("CAP")).isLessThan(0.1);
     }
 
+    @Test
+    void zenerClampsNearItsVoltageAndConductsForwardLikeADiode() {
+        place("V1", "builtin.dc-source", Map.of("voltage", "12"));
+        place("R1", "builtin.resistor", Map.of("resistance", "1k"));
+        place("D1", "builtin.zener", Map.of("zenerVoltage", "5.1"));
+        place("G1", "builtin.ground", Map.of());
+        connect("VIN", "V1.+", "R1.1");
+        connect("Z", "R1.2", "D1.K");
+        connect("GND", "D1.A", "V1.-", "G1.1");
+        var op = simulator.simulate(project, Options.operatingPoint());
+        assertThat(op.nodeVoltages().get("Z")).isCloseTo(5.1, within(0.2));
+        assertThat(op.pinCurrents().get("D1").get("2")).isCloseTo((12 - op.nodeVoltages().get("Z")) / 1000,
+                within(1e-6));
+
+        project = Project.create("forward");
+        place("V1", "builtin.dc-source", Map.of("voltage", "-12"));
+        place("R1", "builtin.resistor", Map.of("resistance", "1k"));
+        place("D1", "builtin.zener", Map.of());
+        place("G1", "builtin.ground", Map.of());
+        connect("VIN", "V1.+", "R1.1");
+        connect("Z", "R1.2", "D1.K");
+        connect("GND", "D1.A", "V1.-", "G1.1");
+        assertThat(simulator.simulate(project, Options.operatingPoint()).nodeVoltages().get("Z"))
+                .isBetween(-0.9, -0.5);
+    }
+
+    @Test
+    void fixedRegulatorHoldsItsOutputAndDropsOutWhenTheInputIsTooLow() {
+        assertThat(regulator78xx("9").get("OUT")).isCloseTo(5, within(0.01));
+        assertThat(regulator78xx("12").get("OUT")).isCloseTo(5, within(0.01));
+        assertThat(regulator78xx("6").get("OUT")).isCloseTo(4, within(0.1));
+    }
+
+    @Test
+    void lm317FollowsTheResistorDividerFormula() {
+        place("V1", "builtin.dc-source", Map.of("voltage", "12"));
+        place("U1", "builtin.regulator-lm317", Map.of());
+        place("R1", "builtin.resistor", Map.of("resistance", "240"));
+        place("R2", "builtin.resistor", Map.of("resistance", "720"));
+        place("RL", "builtin.resistor", Map.of("resistance", "100"));
+        place("G1", "builtin.ground", Map.of());
+        connect("VIN", "V1.+", "U1.IN");
+        connect("OUT", "U1.OUT", "R1.1", "RL.1");
+        connect("ADJ", "U1.ADJ", "R1.2", "R2.1");
+        connect("GND", "R2.2", "RL.2", "V1.-", "G1.1");
+        var op = simulator.simulate(project, Options.operatingPoint());
+        assertThat(op.nodeVoltages().get("OUT")).isCloseTo(1.25 * (1 + 720.0 / 240), within(0.01));
+        assertThat(op.pinCurrents().get("U1").get("3")).isCloseTo(-op.pinCurrents().get("U1").get("2"),
+                within(1e-9));
+    }
+
+    @Test
+    void norAndSchmittInverterChipsUseTheirOwnPinouts() {
+        place("U1", "builtin.74hc02", Map.of());
+        place("U2", "builtin.74hc14", Map.of());
+        place("P1", "builtin.power-rail", Map.of("voltage", "5"));
+        place("G1", "builtin.ground", Map.of());
+        place("R1", "builtin.resistor", Map.of("resistance", "10k"));
+        place("R2", "builtin.resistor", Map.of("resistance", "10k"));
+        connect("VCC", "P1.1", "U1.VCC", "U2.VCC");
+        connect("GND", "G1.1", "U1.GND", "U2.GND", "U1.1A", "U1.1B", "U2.1A", "R1.2", "R2.2");
+        connect("NOR", "U1.1Y", "R1.1");
+        connect("INV", "U2.1Y", "R2.1");
+        var op = simulator.simulate(project, Options.operatingPoint());
+        assertThat(op.nodeVoltages().get("NOR")).isGreaterThan(4.9);
+        assertThat(op.nodeVoltages().get("INV")).isGreaterThan(4.9);
+    }
+
+    private Map<String, Double> regulator78xx(String volts) {
+        project = Project.create("78xx-" + volts);
+        place("V1", "builtin.dc-source", Map.of("voltage", volts));
+        place("U1", "builtin.regulator-7805", Map.of());
+        place("RL", "builtin.resistor", Map.of("resistance", "100"));
+        place("G1", "builtin.ground", Map.of());
+        connect("VIN", "V1.+", "U1.IN");
+        connect("OUT", "U1.OUT", "RL.1");
+        connect("GND", "U1.GND", "RL.2", "V1.-", "G1.1");
+        return simulator.simulate(project, Options.operatingPoint()).nodeVoltages();
+    }
+
     private void opAmpWithSplitSupply() {
         place("VP", "builtin.power-rail", Map.of("voltage", "15"));
         place("VN", "builtin.power-rail", Map.of("voltage", "-15"));

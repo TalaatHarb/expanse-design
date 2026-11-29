@@ -14,6 +14,22 @@ class SpiceTest {
     private Project project = Project.create("Mixed bag");
 
     @Test
+    void zenerExportsBreakdownAndRegulatorExportsASetpointSource() {
+        place("V1", "builtin.dc-source", Map.of("voltage", "9"));
+        place("G1", "builtin.ground", Map.of());
+        place("U1", "builtin.regulator-7805", Map.of());
+        place("D1", "builtin.zener", Map.of("zenerVoltage", "3.3"));
+        connect("VIN", "V1.+", "U1.IN");
+        connect("OUT", "U1.OUT", "D1.K");
+        connect("GND", "V1.-", "G1.GND", "U1.GND", "D1.A");
+        var export = new SpiceExporter().export(project);
+        assertThat(export.netlist().lines()).contains("D1 0 OUT DZ_D1",
+                ".model DZ_D1 D(IS=2.5n N=1.75 BV=3.3 IBV=1m)", "VU1 U1_set 0 DC 5", "RU1_out U1_set OUT 10m");
+        assertThat(export.warnings()).singleElement().asString().startsWith("U1");
+        assertThat(new SpiceParser().parse(export.netlist()).model("dz_d1").parameter("BV")).isEqualTo(3.3);
+    }
+
+    @Test
     void exportUsesSimulatorEquivalentsForEveryAnalogPart() {
         place("V1", "builtin.dc-source", Map.of("voltage", "9"));
         place("P1", "builtin.power-rail", Map.of("voltage", "12"));

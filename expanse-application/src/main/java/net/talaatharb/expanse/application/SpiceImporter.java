@@ -61,7 +61,11 @@ final class SpiceImporter {
                     pinOrder = List.of("1", "2");
                 }
                 case 'D' -> {
-                    definition = "builtin.diode";
+                    boolean zener = model != null && model.parameter("BV") != null;
+                    definition = zener ? "builtin.zener" : "builtin.diode";
+                    if (zener) {
+                        put(properties, "zenerVoltage", model, "BV");
+                    }
                     put(properties, "saturationCurrent", model, "IS");
                     put(properties, "emissionCoefficient", model, "N");
                     pinOrder = List.of("1", "2");

@@ -1,5 +1,6 @@
 package net.talaatharb.expanse.desktop;
 
+import javafx.scene.AccessibleRole;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -168,6 +169,10 @@ final class PcbPane {
         canvas.widthProperty().addListener(o -> redraw());
         canvas.heightProperty().addListener(o -> redraw());
         canvas.setFocusTraversable(true);
+        canvas.setAccessibleRole(AccessibleRole.IMAGE_VIEW);
+        canvas.setAccessibleRoleDescription("board layout editor");
+        canvas.setAccessibleHelp("R rotates the selected part, F flips the selected trace to the other layer, Enter "
+                + "finishes a zone and Escape cancels. Parts selected in the schematic are selected here too.");
         canvas.setOnMousePressed(this::pressed);
         canvas.setOnMouseDragged(this::dragged);
         canvas.setOnMouseReleased(this::released);
@@ -890,7 +895,28 @@ final class PcbPane {
         g.setLineCap(StrokeLineCap.SQUARE);
     }
 
+    /** Screen-reader summary of the board. */
+    private String accessibleSummary() {
+        if (project == null) {
+            return "Board: no project open";
+        }
+        var board = project.board();
+        var text = new StringBuilder("Board of ").append(project.name()).append(": ")
+                .append(Math.round(board.widthMm())).append(" by ").append(Math.round(board.heightMm()))
+                .append(" mm, ").append(board.placements().size()).append(" placed parts, ")
+                .append(board.traces().size()).append(" traces, ").append(board.vias().size()).append(" vias, ")
+                .append(board.zones().size()).append(" zones.");
+        UUID selected = workbench.selected();
+        project.components().stream().filter(c -> c.id().equals(selected)).findFirst()
+                .ifPresent(c -> text.append(" Selected ").append(c.reference()).append('.'));
+        if (selectedTrace != null) {
+            text.append(" A trace is selected.");
+        }
+        return text.toString();
+    }
+
     void redraw() {
+        canvas.setAccessibleText(accessibleSummary());
         GraphicsContext g = canvas.getGraphicsContext2D();
         g.setFill(Color.web("#1e2124"));
         g.fillRect(0, 0, canvas.getWidth(), canvas.getHeight());

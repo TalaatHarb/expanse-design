@@ -5,6 +5,8 @@ name: Release
 #   expanse-design-<version>-windows-portable.zip  jpackage app image with a bundled Java runtime
 #   expanse-server-<version>.jar                 headless server for remote/shared deployments
 #   expanse-mcp-<version>.jar                    MCP stdio bridge for AI agents
+#   expanse-design-<version>-sbom.cdx.{json,xml}  CycloneDX SBOM of all runtime dependencies
+#   expanse-design-<version>-THIRD-PARTY-NOTICES.txt  third-party licences grouped by licence
 on:
   push:
     tags:
@@ -40,13 +42,18 @@ jobs:
         run: mvn org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion=${{ steps.version.outputs.version }} -DgenerateBackupPoms=false -DprocessAllModules=true
       - name: Verify (all tests)
         run: mvn clean verify -Dexpanse.source-revision=${{ github.sha }}
-      - name: Collect server and MCP jars
+      - name: SBOM and third-party licence notices
+        run: mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom org.codehaus.mojo:license-maven-plugin:aggregate-add-third-party
+      - name: Collect server and MCP jars, SBOM and notices
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p dist
           cp "expanse-server/target/expanse-server-$VERSION.jar" dist/
           cp "expanse-mcp/target/expanse-mcp-$VERSION.jar" dist/
+          cp target/expanse-design-sbom.json "dist/expanse-design-$VERSION-sbom.cdx.json"
+          cp target/expanse-design-sbom.xml "dist/expanse-design-$VERSION-sbom.cdx.xml"
+          cp target/generated-sources/license/THIRD-PARTY-NOTICES.txt "dist/expanse-design-$VERSION-THIRD-PARTY-NOTICES.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: release-server
@@ -194,5 +201,8 @@ jobs:
             then connect desktops with `--expanse.mode=remote --expanse.server-url=...`.
 
             **MCP bridge** - `java -jar expanse-mcp-${{ needs.server.outputs.version }}.jar` (see README).
+
+            **Supply chain** - `expanse-design-${{ needs.server.outputs.version }}-sbom.cdx.json` (CycloneDX) lists every
+            runtime dependency; `...-THIRD-PARTY-NOTICES.txt` lists their licences.
 
             **Docker** - `docker run -p 8765:8765 -e EXPANSE_API_TOKEN=<32+ chars> -v expanse-data:/data ghcr.io/talaatharb/expanse-server:${{ needs.server.outputs.version }}`

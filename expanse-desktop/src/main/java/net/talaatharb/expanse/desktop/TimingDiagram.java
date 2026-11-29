@@ -1,5 +1,6 @@
 package net.talaatharb.expanse.desktop;
 
+import javafx.scene.AccessibleRole;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +33,8 @@ final class TimingDiagram {
         canvas.widthProperty().addListener(o -> redraw());
         canvas.heightProperty().addListener(o -> redraw());
         root.setMinSize(0, 0);
+        canvas.setAccessibleRole(AccessibleRole.IMAGE_VIEW);
+        canvas.setAccessibleText("Timing diagram: no logic results");
     }
 
     Pane node() {
@@ -41,6 +44,9 @@ final class TimingDiagram {
     void show(Map<String, List<LogicTransitionView>> lanes, double stopTimeS) {
         this.lanes = lanes;
         this.stopTimeS = stopTimeS > 0 ? stopTimeS : 1;
+        canvas.setAccessibleText(lanes.isEmpty() ? "Timing diagram: no logic results" : "Timing diagram over "
+                + this.stopTimeS + " s: " + String.join("; ", lanes.entrySet().stream().map(lane -> lane.getKey()
+                + " " + lane.getValue().size() + " transitions").toList()));
         redraw();
     }
 

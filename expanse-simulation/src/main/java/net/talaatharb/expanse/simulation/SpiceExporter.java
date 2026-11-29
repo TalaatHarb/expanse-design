@@ -89,6 +89,29 @@ public final class SpiceExporter {
                     elements.add(line(name('D', c, names), n.get("1"), n.get("2"), model));
                     models.add(".model " + model + " D(IS=" + number(saturation) + " N=" + number(emission) + ")");
                 }
+                case "zener" -> {
+                    String model = "DZ_" + identifier(c.reference());
+                    elements.add(line(name('D', c, names), n.get("1"), n.get("2"), model));
+                    models.add(".model " + model + " D(IS=" + number(c.value("saturationCurrent")) + " N="
+                            + number(c.value("emissionCoefficient")) + " BV=" + number(c.value("zenerVoltage"))
+                            + " IBV=" + number(CircuitSimulator.ZENER_KNEE_CURRENT) + ")");
+                }
+                case "regulator-78xx", "regulator-lm317" -> {
+                    boolean fixed = kind.equals("regulator-78xx");
+                    String in = n.get(fixed ? "1" : "3");
+                    String ref = n.get(fixed ? "2" : "1");
+                    String out = n.get(fixed ? "3" : "2");
+                    double offset = fixed ? c.value("outputVoltage") : CircuitSimulator.LM317_REFERENCE_VOLTS;
+                    String internal = identifier(c.reference()) + "_set";
+                    elements.add("* " + c.reference() + " " + (fixed ? "78xx" : "LM317")
+                            + " regulator: ideal setpoint source, dropout is not modelled");
+                    elements.add(line(name('V', c, names), internal, ref, "DC", number(offset)));
+                    elements.add(line("R" + identifier(c.reference()) + "_out", internal, out,
+                            number(CircuitSimulator.REGULATOR_OHMS)));
+                    elements.add(line("R" + identifier(c.reference()) + "_in", in, ref, OPEN_SWITCH_OHMS));
+                    warnings.add(c.reference() + " is exported as an ideal setpoint source; dropout and input "
+                            + "current are not modelled.");
+                }
                 case "npn", "pnp" -> {
                     String model = "Q_" + identifier(c.reference());
                     elements.add(line(name('Q', c, names), n.get("3"), n.get("2"), n.get("1"), model));

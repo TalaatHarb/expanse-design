@@ -1,5 +1,6 @@
 package net.talaatharb.expanse.desktop;
 
+import javafx.scene.AccessibleRole;
 import java.util.List;
 import javafx.geometry.Insets;
 import javafx.geometry.VPos;
@@ -108,6 +109,9 @@ final class LivePanel {
         g.fillRect(0, 0, width, height);
         List<String> traces = live.traces();
         List<LiveSampleView> samples = live.samples();
+        scope.setAccessibleRole(AccessibleRole.IMAGE_VIEW);
+        scope.setAccessibleText(traces.isEmpty() || samples.size() < 2 ? "Live scope: no samples yet"
+                : "Live scope of " + String.join(", ", traces) + ", " + samples.size() + " samples");
         g.setFont(Font.font(11));
         g.setTextBaseline(VPos.TOP);
         if (traces.isEmpty() || samples.size() < 2) {

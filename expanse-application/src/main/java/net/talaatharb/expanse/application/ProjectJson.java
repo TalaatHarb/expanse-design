@@ -43,8 +43,24 @@ public final class ProjectJson {
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
             .addModule(new SimpleModule().addDeserializer(Design.Wire.class, new WireDeserializer())
-                    .addDeserializer(Design.NetLabel.class, new NetLabelDeserializer()))
+                    .addDeserializer(Design.NetLabel.class, new NetLabelDeserializer())
+                    .addDeserializer(Design.Definition.class, new DefinitionDeserializer()))
+            .addMixIn(Design.Wire.class, OptionalSheet.class)
+            .addMixIn(Design.NetLabel.class, OptionalSheet.class)
+            .addMixIn(Design.Definition.class, OptionalSymbol.class)
             .build();
+
+    /** Parts with the built-in symbol of their kind omit symbol. */
+    private abstract static class OptionalSymbol {
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        abstract Design.Symbol symbol();
+    }
+
+    /** Single-sheet documents stay unchanged: a wire or label on its pin's (or the first) sheet omits sheetId. */
+    private abstract static class OptionalSheet {
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        abstract java.util.UUID sheetId();
+    }
 
     public static final String LEGACY_VERSION = "0.1";
     public static final String PREVIOUS_VERSION = "0.2";
@@ -225,7 +241,7 @@ public final class ProjectJson {
         public Design.NetLabel deserialize(JsonParser parser, DeserializationContext context) throws IOException {
             JsonNode node = context.readTree(parser);
             for (var field : node.properties()) {
-                if (!java.util.Set.of("id", "pinId", "at").contains(field.getKey())) {
+                if (!java.util.Set.of("id", "pinId", "at", "sheetId").contains(field.getKey())) {
                     throw new DesignException("INVALID_DOCUMENT", "Unknown net label property " + field.getKey());
                 }
             }
@@ -233,7 +249,43 @@ public final class ProjectJson {
             Design.Point point = at == null || at.isNull() ? null
                     : new Design.Point(at.path("xMm").asDouble(), at.path("yMm").asDouble());
             return new Design.NetLabel(WireDeserializer.uuid(node.get("id")), WireDeserializer.uuid(node.get("pinId")),
-                    point);
+                    point, WireDeserializer.uuid(node.get("sheetId")));
+        }
+    }
+
+    /** The symbol is optional, which the strict creator settings would otherwise reject. */
+    private static final class DefinitionDeserializer extends StdDeserializer<Design.Definition> {
+        private static final java.util.Set<String> FIELDS = java.util.Set.of("id", "version", "name", "kind", "pins",
+                "parameters", "footprint", "body", "symbol");
+
+        DefinitionDeserializer() {
+            super(Design.Definition.class);
+        }
+
+        @Override
+        public Design.Definition deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+            JsonNode node = context.readTree(parser);
+            for (var field : node.properties()) {
+                if (!FIELDS.contains(field.getKey())) {
+                    throw new DesignException("INVALID_DOCUMENT", "Unknown definition property " + field.getKey());
+                }
+            }
+            for (String field : FIELDS) {
+                if (!field.equals("symbol") && (node.get(field) == null || node.get(field).isNull())) {
+                    throw new DesignException("INVALID_DOCUMENT", "Definition property " + field + " is required");
+                }
+            }
+            var types = context.getTypeFactory();
+            java.util.List<Design.PinDefinition> pins = context.readTreeAsValue(node.get("pins"),
+                    types.constructCollectionType(java.util.List.class, Design.PinDefinition.class));
+            java.util.List<Design.ParameterDefinition> parameters = context.readTreeAsValue(node.get("parameters"),
+                    types.constructCollectionType(java.util.List.class, Design.ParameterDefinition.class));
+            JsonNode symbol = node.get("symbol");
+            return new Design.Definition(node.get("id").asText(), node.get("version").asText(),
+                    node.get("name").asText(), node.get("kind").asText(), pins, parameters,
+                    context.readTreeAsValue(node.get("footprint"), Design.Footprint.class),
+                    context.readTreeAsValue(node.get("body"), Design.Body.class),
+                    symbol == null || symbol.isNull() ? null : context.readTreeAsValue(symbol, Design.Symbol.class));
         }
     }
 
@@ -247,7 +299,7 @@ public final class ProjectJson {
         public Design.Wire deserialize(JsonParser parser, DeserializationContext context) throws IOException {
             JsonNode node = context.readTree(parser);
             for (var field : node.properties()) {
-                if (!java.util.Set.of("id", "fromPinId", "toPinId", "points").contains(field.getKey())) {
+                if (!java.util.Set.of("id", "fromPinId", "toPinId", "points", "sheetId").contains(field.getKey())) {
                     throw new DesignException("INVALID_DOCUMENT", "Unknown wire property " + field.getKey());
                 }
             }
@@ -255,7 +307,7 @@ public final class ProjectJson {
             node.path("points").forEach(p -> points.add(new Design.Point(p.path("xMm").asDouble(),
                     p.path("yMm").asDouble())));
             return new Design.Wire(uuid(node.get("id")), uuid(node.get("fromPinId")), uuid(node.get("toPinId")),
-                    points);
+                    points, uuid(node.get("sheetId")));
         }
 
         private static java.util.UUID uuid(JsonNode value) {

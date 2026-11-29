@@ -21,8 +21,8 @@ public final class Design {
             "logic-clock", "logic-and",
             "logic-or", "logic-nand", "logic-nor", "logic-xor", "logic-not", "logic-74hc00", "logic-74hc04",
             "logic-74hc08", "logic-74hc32", "logic-74hc86", "logic-74hc74", "logic-dff", "logic-jkff", "logic-tff",
-            "logic-srlatch", "logic-74hc107", "timer-555", "push-button", "buzzer", "probe-voltage", "probe-current",
-            "probe-logic", GENERIC_KIND);
+            "logic-srlatch", "logic-74hc107", "logic-74hc02", "logic-74hc14", "timer-555", "push-button", "buzzer", "probe-voltage", "probe-current",
+            "probe-logic", "zener", "regulator-78xx", "regulator-lm317", GENERIC_KIND);
     public static final Set<Integer> ROTATIONS = Set.of(0, 90, 180, 270);
     public static final Set<String> LAYERS = Set.of("top", "bottom");
     private static final Pattern COLOR = Pattern.compile("^#[0-9a-fA-F]{6}$");
@@ -108,8 +108,58 @@ public final class Design {
         }
     }
 
+    /**
+     * A drawn symbol element in local millimetres (Y down, before rotation): {@code line} from (x1, y1) to (x2, y2),
+     * {@code rect} with opposite corners (x1, y1) and (x2, y2), {@code circle} centred on (x1, y1) through (x2, y2),
+     * or {@code text} at (x1, y1). Text is empty except for text elements.
+     */
+    public record SymbolShape(String type, double x1, double y1, double x2, double y2, String text) {
+        public static final Set<String> TYPES = Set.of("line", "rect", "circle", "text");
+
+        public SymbolShape {
+            require(TYPES.contains(type), "Symbol shape type must be line, rect, circle or text");
+            require(finite(x1, y1, x2, y2) && Math.max(Math.max(Math.abs(x1), Math.abs(y1)),
+                    Math.max(Math.abs(x2), Math.abs(y2))) <= 250, "Symbol coordinates must be within 250 mm");
+            text = text == null ? "" : text;
+            require(text.length() <= 100, "Symbol text is limited to 100 characters");
+            require(type.equals("text") ? !text.isBlank() : text.isEmpty(),
+                    "Only text symbol elements (and all of them) carry text");
+            require(type.equals("text") || Math.hypot(x2 - x1, y2 - y1) > 1e-6,
+                    "Symbol lines, rectangles and circles need a non-zero size");
+            require(!type.equals("rect") || (Math.abs(x2 - x1) > 1e-6 && Math.abs(y2 - y1) > 1e-6),
+                    "Symbol rectangles need a width and a height");
+        }
+    }
+
+    /** Where a pin's wire end sits on a drawn symbol, in local millimetres. */
+    public record SymbolPin(String number, double xMm, double yMm) {
+        public SymbolPin {
+            number = text(number, "Symbol pin number");
+            require(finite(xMm, yMm) && Math.abs(xMm) <= 250 && Math.abs(yMm) <= 250,
+                    "Symbol pin positions must be within 250 mm");
+        }
+    }
+
+    /** A custom schematic symbol: drawn elements and one connection point per definition pin. */
+    public record Symbol(List<SymbolShape> shapes, List<SymbolPin> pins) {
+        public Symbol {
+            shapes = List.copyOf(shapes);
+            pins = List.copyOf(pins);
+            require(shapes.size() <= 500 && pins.size() <= 500, "A symbol is limited to 500 elements and 500 pins");
+            unique(pins.stream().map(SymbolPin::number).toList(), "symbol pin number");
+            unique(pins.stream().map(p -> Math.round(p.xMm() * 1000) + "," + Math.round(p.yMm() * 1000)).toList(),
+                    "symbol pin position");
+        }
+    }
+
+    /** {@code symbol} is null for the built-in symbol of the kind (a box for generic parts). */
     public record Definition(String id, String version, String name, String kind, List<PinDefinition> pins,
-                             List<ParameterDefinition> parameters, Footprint footprint, Body body) {
+                             List<ParameterDefinition> parameters, Footprint footprint, Body body, Symbol symbol) {
+        public Definition(String id, String version, String name, String kind, List<PinDefinition> pins,
+                          List<ParameterDefinition> parameters, Footprint footprint, Body body) {
+            this(id, version, name, kind, pins, parameters, footprint, body, null);
+        }
+
         public Definition {
             id = text(id, "Definition ID");
             version = text(version, "Definition version");
@@ -125,6 +175,9 @@ public final class Design {
             require(!footprint.physical() || new HashSet<>(footprint.pads().stream().map(Pad::number).toList())
                             .equals(new HashSet<>(pins.stream().map(PinDefinition::number).toList())),
                     "Footprint pads must map one-to-one to definition pins");
+            require(symbol == null || new HashSet<>(symbol.pins().stream().map(SymbolPin::number).toList())
+                            .equals(new HashSet<>(pins.stream().map(PinDefinition::number).toList())),
+                    "Symbol pins must map one-to-one to definition pins");
         }
 
         public ParameterDefinition parameter(String parameterName) {
@@ -193,9 +246,11 @@ public final class Design {
      * Schematic wire graphics: a polyline in sheet millimetres. Each end is either attached to a member pin of the
      * owning net ({@code fromPinId}/{@code toPinId}, following the pin when its part moves) or free, in which case
      * the first/last entry of {@code points} is the end (for example a T-junction on another wire). The remaining
-     * points are bends. Connectivity is defined by the net's pins alone; wires are graphics only.
+     * points are bends. Connectivity is defined by the net's pins alone; wires are graphics only. {@code sheetId}
+     * is the sheet the wire is drawn on; when null it is the sheet of its pins, or the first sheet for a wire with
+     * two free ends.
      */
-    public record Wire(UUID id, UUID fromPinId, UUID toPinId, List<Point> points) {
+    public record Wire(UUID id, UUID fromPinId, UUID toPinId, List<Point> points, UUID sheetId) {
         public Wire {
             Objects.requireNonNull(id, "Wire ID");
             points = List.copyOf(points);
@@ -203,6 +258,10 @@ public final class Design {
             int ends = (fromPinId == null ? 0 : 1) + (toPinId == null ? 0 : 1);
             require(ends + points.size() >= 2, "A wire requires two ends");
             require(fromPinId == null || !fromPinId.equals(toPinId), "A wire cannot start and end on the same pin");
+        }
+
+        public Wire(UUID id, UUID fromPinId, UUID toPinId, List<Point> points) {
+            this(id, fromPinId, toPinId, points, null);
         }
 
         public boolean touches(UUID pinId) {
@@ -213,12 +272,18 @@ public final class Design {
     /**
      * A net label shows the net name on the schematic, either attached to a member pin (following it when its part
      * moves) or at a free point. Labels carrying the same text join pins into one net, so a single pin with a label
-     * is a valid net (for example a named input that other sheets or parts will join later).
+     * is a valid net (for example a named input that other sheets or parts will join later). Nets are project-wide,
+     * so equal labels on different sheets connect across sheets (global labels). {@code sheetId} places a free
+     * label; when null it is the sheet of its pin, or the first sheet.
      */
-    public record NetLabel(UUID id, UUID pinId, Point at) {
+    public record NetLabel(UUID id, UUID pinId, Point at, UUID sheetId) {
         public NetLabel {
             Objects.requireNonNull(id, "Net label ID");
             require((pinId == null) != (at == null), "A net label is attached to a pin or placed at a point");
+        }
+
+        public NetLabel(UUID id, UUID pinId, Point at) {
+            this(id, pinId, at, null);
         }
     }
 
@@ -423,6 +488,9 @@ public final class Design {
                 require(ids.add(sheet.id()), "Duplicate entity ID");
             }
             Set<UUID> sheetIds = new HashSet<>(sheets.stream().map(Sheet::id).toList());
+            unique(sheets.stream().map(s -> s.name().toLowerCase(java.util.Locale.ROOT)).toList(), "sheet name");
+            require(sheets.size() <= 100, "A project supports at most 100 sheets");
+            Map<UUID, UUID> pinSheets = new HashMap<>();
             Set<UUID> pinIds = new HashSet<>();
             Map<UUID, Component> byId = new HashMap<>();
             for (var component : components) {
@@ -432,6 +500,7 @@ public final class Design {
                 for (var pin : component.pins()) {
                     require(ids.add(pin.id()), "Duplicate entity ID");
                     pinIds.add(pin.id());
+                    pinSheets.put(pin.id(), component.sheetId());
                 }
             }
             unique(components.stream().map(Component::reference).toList(), "component reference");
@@ -449,16 +518,23 @@ public final class Design {
                     require((wire.fromPinId() == null || net.pinIds().contains(wire.fromPinId()))
                                     && (wire.toPinId() == null || net.pinIds().contains(wire.toPinId())),
                             "Wire ends must attach to pins of their net");
+                    require(wire.sheetId() == null || sheetIds.contains(wire.sheetId()),
+                            "Wire references a missing sheet");
+                    UUID sheet = sheetOf(wire, pinSheets);
+                    require((wire.fromPinId() == null || sheet.equals(pinSheets.get(wire.fromPinId())))
+                                    && (wire.toPinId() == null || sheet.equals(pinSheets.get(wire.toPinId()))),
+                            "A wire cannot connect pins on different sheets; use equal net labels instead");
                 }
                 for (var label : net.labels()) {
                     require(ids.add(label.id()), "Duplicate entity ID");
                     require(label.pinId() == null || net.pinIds().contains(label.pinId()),
                             "Net labels must attach to pins of their net");
+                    require(label.sheetId() == null || sheetIds.contains(label.sheetId()),
+                            "Net label references a missing sheet");
+                    require(label.pinId() == null || label.sheetId() == null
+                            || label.sheetId().equals(pinSheets.get(label.pinId())),
+                            "A pin label must be on the sheet of its pin");
                 }
-                long sheetCount = components.stream()
-                        .filter(c -> c.pins().stream().anyMatch(p -> net.pinIds().contains(p.id())))
-                        .map(Component::sheetId).distinct().count();
-                require(sheetCount == 1, "Cross-sheet nets require hierarchy support, which is not yet available");
             }
             for (var placement : board.placements()) {
                 Component component = byId.get(placement.componentId());
@@ -479,6 +555,46 @@ public final class Design {
                 require(ids.add(zone.id()), "Duplicate entity ID");
                 require(netIds.contains(zone.netId()), "Zone references a missing net");
             }
+        }
+
+        /** The sheet a wire is drawn on. */
+        public UUID sheetOf(Wire wire) {
+            return sheetOf(wire, pinSheets());
+        }
+
+        /** The sheet a net label is shown on. */
+        public UUID sheetOf(NetLabel label) {
+            if (label.sheetId() != null) {
+                return label.sheetId();
+            }
+            UUID pinSheet = label.pinId() == null ? null : pinSheets().get(label.pinId());
+            return pinSheet != null ? pinSheet : sheets.getFirst().id();
+        }
+
+        private Map<UUID, UUID> pinSheets() {
+            Map<UUID, UUID> result = new HashMap<>();
+            components.forEach(c -> c.pins().forEach(p -> result.put(p.id(), c.sheetId())));
+            return result;
+        }
+
+        private UUID sheetOf(Wire wire, Map<UUID, UUID> pinSheets) {
+            if (wire.sheetId() != null) {
+                return wire.sheetId();
+            }
+            UUID from = wire.fromPinId() == null ? null : pinSheets.get(wire.fromPinId());
+            UUID to = wire.toPinId() == null ? null : pinSheets.get(wire.toPinId());
+            return from != null ? from : to != null ? to : sheets.getFirst().id();
+        }
+
+        public Sheet sheet(UUID sheetId) {
+            return sheets.stream().filter(s -> s.id().equals(sheetId)).findFirst()
+                    .orElseThrow(() -> new DesignException("SHEET_NOT_FOUND", "Sheet not found: " + sheetId));
+        }
+
+        public Project withSheets(List<Sheet> nextSheets, List<Component> nextComponents, List<Net> nextNets,
+                                  Board nextBoard) {
+            return new Project(schemaVersion, id, name, Math.incrementExact(revision), createdAt,
+                    Instant.now(), nextSheets, nextComponents, nextNets, nextBoard, parts, extensions);
         }
 
         public static Project create(String name) {

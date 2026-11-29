@@ -1,5 +1,7 @@
 package net.talaatharb.expanse.desktop;
 
+import java.util.Comparator;
+import javafx.scene.AccessibleRole;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -9,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
@@ -89,7 +92,15 @@ final class SchematicPane {
     private SchematicClipboard.Clip clip;
     private int pasteCount;
     private List<String> pendingSelection;
+    /** The current sheet's view of {@link #full}: its components, and the pins, wires and labels on it. */
     private Snapshot project;
+    private Snapshot full;
+    private UUID sheet;
+    private String pendingSheet;
+    private Set<UUID> globalNets = Set.of();
+    private boolean updatingSheets;
+    private final ComboBox<SheetView> sheetBox = new ComboBox<>();
+    private final MenuButton sheetMenu = new MenuButton("Sheets");
     private List<DefinitionView> library = List.of();
     private Map<UUID, NetView> netByPin = Map.of();
     static final double MAX_EXPORT_PX = 6000;
@@ -200,8 +211,9 @@ final class SchematicPane {
                 live.speed(now);
             }
         });
+        configureSheets();
         var toolbar = new HBox(6, selectTool, placeTool, wireTool, labelTool, new Separator(Orientation.VERTICAL),
-                rotate, delete,
+                sheetBox, sheetMenu, new Separator(Orientation.VERTICAL), rotate, delete,
                 fit, validate, image, new Separator(Orientation.VERTICAL), liveRun, livePause, liveStep, liveSpeed,
                 new Separator(Orientation.VERTICAL), hint);
         toolbar.setPadding(new Insets(4));
@@ -304,12 +316,26 @@ final class SchematicPane {
                     fit();
                     redraw();
                 }
+                case PAGE_DOWN, PAGE_UP -> cycleSelection(e.getCode() == KeyCode.PAGE_DOWN ? 1 : -1);
+                case LEFT, RIGHT, UP, DOWN -> {
+                    if (selection.isEmpty()) {
+                        return;
+                    }
+                    double step = Symbols.GRID * (e.isShiftDown() ? 4 : 1);
+                    nudgeSelection(e.getCode() == KeyCode.LEFT ? -step : e.getCode() == KeyCode.RIGHT ? step : 0,
+                            e.getCode() == KeyCode.UP ? -step : e.getCode() == KeyCode.DOWN ? step : 0);
+                }
                 default -> {
                     return;
                 }
             }
             e.consume();
         });
+        canvas.setAccessibleRole(AccessibleRole.IMAGE_VIEW);
+        canvas.setAccessibleRoleDescription("schematic editor");
+        canvas.setAccessibleHelp("Page Down and Page Up select the next or previous component; arrow keys move the "
+                + "selection by one grid step (Shift: four); R rotates, Delete removes; S select, P place, W wire, "
+                + "L label tools; F fits the view; Escape cancels.");
 
         properties.setPadding(new Insets(6));
         properties.setPrefWidth(260);
@@ -426,9 +452,27 @@ final class SchematicPane {
         });
     }
 
-    void show(Snapshot snapshot, List<Diagnostic> latestDiagnostics) {
+    void show(Snapshot whole, List<Diagnostic> latestDiagnostics) {
+        boolean newProject = whole == null || full == null || !whole.id().equals(full.id());
+        full = whole;
+        Symbols.useParts(whole == null ? null : whole.parts());
+        if (whole == null) {
+            sheet = null;
+        } else {
+            UUID requested = pendingSheet == null ? null : whole.sheets().stream()
+                    .filter(s -> s.name().equalsIgnoreCase(pendingSheet)).map(SheetView::id).findFirst().orElse(null);
+            pendingSheet = null;
+            if (requested != null) {
+                sheet = requested;
+            } else if (newProject || whole.sheets().stream().noneMatch(s -> s.id().equals(sheet))) {
+                sheet = whole.sheets().getFirst().id();
+            }
+        }
+        globalNets = globalNets(whole);
+        Snapshot snapshot = onSheet(whole, sheet);
         project = snapshot;
-        live.projectChanged(snapshot);
+        refreshSheets();
+        live.projectChanged(whole);
         refreshPalette();
         var index = new HashMap<UUID, NetView>();
         if (snapshot != null) {
@@ -523,6 +567,61 @@ final class SchematicPane {
         return selection.stream().map(byId::get).filter(Objects::nonNull).toList();
     }
 
+    /** Keyboard selection: steps through the components in reference order. */
+    private void cycleSelection(int direction) {
+        if (project == null || project.components().isEmpty()) {
+            return;
+        }
+        var ordered = project.components().stream()
+                .sorted(Comparator.comparing(ComponentView::reference, String.CASE_INSENSITIVE_ORDER)).toList();
+        int current = -1;
+        UUID primary = selection.isEmpty() ? null : selection.iterator().next();
+        for (int i = 0; i < ordered.size(); i++) {
+            if (ordered.get(i).id().equals(primary)) {
+                current = i;
+            }
+        }
+        int next = current < 0 ? (direction > 0 ? 0 : ordered.size() - 1)
+                : Math.floorMod(current + direction, ordered.size());
+        ComponentView c = ordered.get(next);
+        setSelection(List.of(c.id()));
+        workbench.status("Selected " + describe(c));
+    }
+
+    private void nudgeSelection(double dxMm, double dyMm) {
+        var moves = new ArrayList<Operation>();
+        for (ComponentView c : selectedComponents()) {
+            moves.add(new MoveOp(c.id().toString(), c.xMm() + dxMm, c.yMm() + dyMm, null));
+        }
+        if (!moves.isEmpty()) {
+            workbench.apply(moves);
+        }
+    }
+
+    private static String describe(ComponentView c) {
+        String value = Symbols.value(c);
+        return c.reference() + " (" + c.name() + (value == null || value.isBlank() ? "" : " " + value) + ") at "
+                + Math.round(c.xMm()) + ", " + Math.round(c.yMm()) + " mm";
+    }
+
+    /** Screen-reader summary of what the canvas shows. */
+    private void updateAccessibleText() {
+        if (project == null) {
+            canvas.setAccessibleText("Schematic: no project open");
+            return;
+        }
+        var text = new StringBuilder("Schematic of ").append(project.name()).append(": ")
+                .append(project.components().size()).append(" components, ").append(project.nets().size())
+                .append(" nets.");
+        var selected = selectedComponents();
+        if (selected.size() == 1) {
+            text.append(" Selected ").append(describe(selected.getFirst())).append('.');
+        } else if (!selected.isEmpty()) {
+            text.append(' ').append(selected.size()).append(" components selected.");
+        }
+        canvas.setAccessibleText(text.toString());
+    }
+
     void selectAll() {
         if (project != null) {
             setSelection(project.components().stream().map(ComponentView::id).toList());
@@ -566,7 +665,7 @@ final class SchematicPane {
             pasteCount++;
             dx = dy = 4 * Symbols.GRID * pasteCount;
         }
-        var paste = SchematicClipboard.paste(clip, project, dx, dy);
+        var paste = SchematicClipboard.paste(clip, full, dx, dy, sheet);
         pendingSelection = paste.references();
         workbench.apply(paste.operations());
         workbench.status("Pasted " + String.join(", ", paste.references()));
@@ -775,7 +874,7 @@ final class SchematicPane {
             }
             String reference = nextReference(definition.kind());
             workbench.apply(List.of(new PlaceOp(definition.id(), reference, snap(mmX(e.getX())), snap(mmY(e.getY())),
-                    0, null, null)));
+                    0, null, sheet)));
             workbench.status("Placed " + reference + (e.isShiftDown() ? "" : "; Shift-click to keep placing"));
             if (!e.isShiftDown()) {
                 selectTool.setSelected(true);
@@ -842,7 +941,8 @@ final class SchematicPane {
 
     private void labelWire(WireHit wire) {
         askNetName("Label net " + wire.net().name(), wire.net().name()).ifPresent(name -> {
-            workbench.apply(List.of(new PlaceNetLabelOp(name, null, wire.net().id().toString(), wire.x(), wire.y())));
+            workbench.apply(List.of(new PlaceNetLabelOp(name, null, wire.net().id().toString(), wire.x(), wire.y(),
+                    text(sheet))));
             workbench.status("Labelled net " + wire.net().name() + " as " + name);
         });
     }
@@ -910,7 +1010,8 @@ final class SchematicPane {
         }
         UUID net = start.netId() != null ? start.netId() : end.netId();
         cancelWire();
-        workbench.apply(List.of(new DrawWireOp(text(start.pinId()), text(end.pinId()), text(net), points, null)));
+        workbench.apply(List.of(new DrawWireOp(text(start.pinId()), text(end.pinId()), text(net), points, null,
+                text(sheet))));
         workbench.status("Wired " + start.label() + " to " + end.label());
     }
 
@@ -1090,12 +1191,165 @@ final class SchematicPane {
         menu.show(canvas, e.getScreenX(), e.getScreenY());
     }
 
+    // ---- Sheets ----
+
+    /** Restricts a snapshot to one sheet; nets keep only the pins, wires and labels on that sheet. */
+    static Snapshot onSheet(Snapshot snapshot, UUID sheetId) {
+        if (snapshot == null || sheetId == null) {
+            return snapshot;
+        }
+        var components = snapshot.components().stream().filter(c -> sheetId.equals(c.sheetId())).toList();
+        var pins = new HashSet<UUID>();
+        components.forEach(c -> c.pins().forEach(p -> pins.add(p.id())));
+        var nets = new ArrayList<NetView>();
+        for (NetView net : snapshot.nets()) {
+            var netPins = net.pinIds().stream().filter(pins::contains).toList();
+            var wires = net.wires().stream().filter(w -> sheetId.equals(w.sheetId())).toList();
+            var labels = net.labels().stream().filter(l -> sheetId.equals(l.sheetId())).toList();
+            if (!netPins.isEmpty() || !wires.isEmpty() || !labels.isEmpty()) {
+                nets.add(new NetView(net.id(), net.name(), netPins, wires, labels));
+            }
+        }
+        return new Snapshot(snapshot.id(), snapshot.name(), snapshot.revision(), snapshot.sheets(), components, nets,
+                snapshot.board(), snapshot.parts());
+    }
+
+    /** Nets with pins, wires or labels on more than one sheet. */
+    static Set<UUID> globalNets(Snapshot snapshot) {
+        if (snapshot == null || snapshot.sheets().size() < 2) {
+            return Set.of();
+        }
+        var sheetOfPin = new HashMap<UUID, UUID>();
+        snapshot.components().forEach(c -> c.pins().forEach(p -> sheetOfPin.put(p.id(), c.sheetId())));
+        var global = new HashSet<UUID>();
+        for (NetView net : snapshot.nets()) {
+            var sheets = new HashSet<UUID>();
+            net.pinIds().forEach(pin -> sheets.add(sheetOfPin.get(pin)));
+            net.wires().forEach(w -> sheets.add(w.sheetId()));
+            net.labels().forEach(l -> sheets.add(l.sheetId()));
+            sheets.remove(null);
+            if (sheets.size() > 1) {
+                global.add(net.id());
+            }
+        }
+        return global;
+    }
+
+    private void configureSheets() {
+        sheetBox.setId("sheet-selector");
+        sheetBox.setTooltip(new Tooltip("Schematic sheet. Nets are project-wide: equal net labels connect pins on "
+                + "different sheets (shown purple)."));
+        sheetBox.setConverter(new javafx.util.StringConverter<>() {
+            @Override
+            public String toString(SheetView value) {
+                return value == null ? "" : value.name();
+            }
+
+            @Override
+            public SheetView fromString(String text) {
+                return null;
+            }
+        });
+        sheetBox.valueProperty().addListener((o, old, now) -> {
+            if (!updatingSheets && now != null && !now.id().equals(sheet)) {
+                switchSheet(now.id());
+            }
+        });
+        var add = new MenuItem("Add sheet...");
+        add.setOnAction(e -> askSheetName("Add sheet", "Sheet " + (full == null ? 1 : full.sheets().size() + 1))
+                .ifPresent(name -> {
+                    pendingSheet = name;
+                    workbench.apply(List.of(new AddSheetOp(name)));
+                }));
+        var rename = new MenuItem("Rename sheet...");
+        rename.setOnAction(e -> currentSheet().ifPresent(current -> askSheetName("Rename " + current.name(),
+                current.name()).ifPresent(name -> workbench.apply(List.of(new RenameSheetOp(current.id().toString(),
+                name))))));
+        var delete = new MenuItem("Delete sheet...");
+        delete.setOnAction(e -> currentSheet().ifPresent(this::deleteSheet));
+        var move = new Menu("Move selection to");
+        sheetMenu.setOnShowing(e -> {
+            move.getItems().clear();
+            if (full != null) {
+                full.sheets().stream().filter(s -> !s.id().equals(sheet)).forEach(target -> {
+                    var item = new MenuItem(target.name());
+                    item.setOnAction(a -> moveSelectionTo(target));
+                    move.getItems().add(item);
+                });
+            }
+            move.setDisable(selection.isEmpty() || move.getItems().isEmpty());
+            delete.setDisable(full == null || full.sheets().size() < 2);
+        });
+        sheetMenu.getItems().setAll(add, rename, move, new SeparatorMenuItem(), delete);
+        sheetMenu.setTooltip(new Tooltip("Add, rename or delete sheets, or move the selected parts to another sheet"));
+    }
+
+    private void refreshSheets() {
+        updatingSheets = true;
+        try {
+            if (full == null) {
+                sheetBox.getItems().clear();
+            } else {
+                sheetBox.getItems().setAll(full.sheets());
+                currentSheet().ifPresent(sheetBox::setValue);
+            }
+        } finally {
+            updatingSheets = false;
+        }
+    }
+
+    private java.util.Optional<SheetView> currentSheet() {
+        return full == null ? java.util.Optional.empty()
+                : full.sheets().stream().filter(s -> s.id().equals(sheet)).findFirst();
+    }
+
+    void switchSheet(UUID sheetId) {
+        sheet = sheetId;
+        selection.clear();
+        selectedWire = null;
+        selectedLabel = null;
+        cancelWire();
+        show(full, null);
+        fit();
+        currentSheet().ifPresent(s -> workbench.status("Sheet " + s.name() + ": " + project.components().size()
+                + " component(s)"));
+    }
+
+    private void deleteSheet(SheetView target) {
+        long count = full.components().stream().filter(c -> target.id().equals(c.sheetId())).count();
+        var confirm = new Alert(Alert.AlertType.CONFIRMATION, "Delete sheet " + target.name()
+                + (count > 0 ? " and its " + count + " component(s)" : "") + "? Undo restores it.",
+                ButtonType.OK, ButtonType.CANCEL);
+        confirm.initOwner(canvas.getScene().getWindow());
+        confirm.setHeaderText("Delete sheet");
+        if (confirm.showAndWait().filter(ButtonType.OK::equals).isPresent()) {
+            workbench.apply(List.of(new DeleteSheetOp(target.id().toString())));
+        }
+    }
+
+    private void moveSelectionTo(SheetView target) {
+        var ids = selection.stream().map(UUID::toString).toList();
+        workbench.apply(List.of(new MoveToSheetOp(ids, target.id().toString())));
+        workbench.status("Moved " + ids.size() + " component(s) to " + target.name()
+                + "; wires to them were removed, connections are kept");
+    }
+
+    private java.util.Optional<String> askSheetName(String header, String initial) {
+        var dialog = new TextInputDialog(initial);
+        dialog.setTitle("Sheet");
+        dialog.setHeaderText(header);
+        dialog.setContentText("Sheet name:");
+        dialog.getEditor().setId("sheet-name");
+        dialog.initOwner(canvas.getScene().getWindow());
+        return dialog.showAndWait().map(String::strip).filter(name -> !name.isEmpty());
+    }
+
     // ---- Commands ----
 
     private String nextReference(String kind) {
         String prefix = Symbols.referencePrefix(kind);
         int max = 0;
-        for (ComponentView c : project.components()) {
+        for (ComponentView c : full.components()) {
             String reference = c.reference();
             if (reference.startsWith(prefix) && reference.length() > prefix.length()
                     && reference.substring(prefix.length()).chars().allMatch(Character::isDigit)) {
@@ -1332,6 +1586,7 @@ final class SchematicPane {
             if (net != null) {
                 var disconnect = new Button("\u2715");
                 disconnect.setTooltip(new Tooltip("Disconnect this pin"));
+        disconnect.setAccessibleText("Disconnect this pin");
                 disconnect.setOnAction(e -> workbench.apply(List.of(new DisconnectOp(pin.id().toString()))));
                 var rename = new Button("Rename net");
                 rename.setOnAction(e -> renameNet(net));
@@ -1345,6 +1600,7 @@ final class SchematicPane {
 
     void redraw() {
         render(canvas);
+        updateAccessibleText();
     }
 
     void exportImage() {
@@ -1736,12 +1992,14 @@ final class SchematicPane {
                         : new double[] {x, x + tip, x + width, x + width, x + tip};
                 double[] ys = left ? new double[] {y, y, ay, y + height, y + height}
                         : new double[] {ay, y, y, y + height, y + height};
-                g.setFill(isSelected ? Color.web("#e3f2fd") : Color.web("#fffde7"));
+                // Labels whose net continues on another sheet are drawn purple (global) instead of green (local)
+                boolean global = globalNets.contains(net.id());
+                g.setFill(isSelected ? Color.web("#e3f2fd") : Color.web(global ? "#f3e5f5" : "#fffde7"));
                 g.fillPolygon(xs, ys, 5);
-                g.setStroke(isSelected ? SELECTED : Color.web("#2e7d32"));
+                g.setStroke(isSelected ? SELECTED : Color.web(global ? "#6a1b9a" : "#2e7d32"));
                 g.setLineWidth(isSelected ? 2 : 1.2);
                 g.strokePolygon(xs, ys, 5);
-                g.setFill(isSelected ? SELECTED : Color.web("#1b5e20"));
+                g.setFill(isSelected ? SELECTED : Color.web(global ? "#4a148c" : "#1b5e20"));
                 g.fillText(net.name(), left ? x + 4 : x + tip + 2, y + height - 5);
                 labelBoxes.add(new LabelBox(label, net, x, y, width, height));
             }

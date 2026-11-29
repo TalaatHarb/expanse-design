@@ -60,14 +60,22 @@ public final class ApiModels {
     }
 
     /** A net-name label on a pin ({@code pinId}) or at a free {@code point}; exactly one is set. */
-    public record NetLabelView(UUID id, UUID pinId, PointView point) {
+    /** {@code sheetId} is the sheet the label is shown on. */
+    public record NetLabelView(UUID id, UUID pinId, PointView point, UUID sheetId) {
+        public NetLabelView(UUID id, UUID pinId, PointView point) {
+            this(id, pinId, point, null);
+        }
     }
 
     public record PointView(double xMm, double yMm) {
     }
 
     /** Attached ends reference pins; a null pin means the first/last point is a free end. Other points are bends. */
-    public record WireView(UUID id, UUID fromPinId, UUID toPinId, List<PointView> points) {
+    /** {@code sheetId} is the sheet the wire is drawn on. */
+    public record WireView(UUID id, UUID fromPinId, UUID toPinId, List<PointView> points, UUID sheetId) {
+        public WireView(UUID id, UUID fromPinId, UUID toPinId, List<PointView> points) {
+            this(id, fromPinId, toPinId, points, null);
+        }
     }
 
     /** {@code legend} holds the top silkscreen polylines in board millimetres; the first is the courtyard. */
@@ -132,16 +140,34 @@ public final class ApiModels {
     }
 
     /**
+     * A drawn symbol element in mm (Y down): line (x1,y1)-(x2,y2), rect with opposite corners, circle centred on
+     * (x1,y1) through (x2,y2), or text at (x1,y1). Text is empty except for text elements.
+     */
+    public record SymbolShapeSpec(@NotBlank String type, double x1, double y1, double x2, double y2,
+                                  @Size(max = 100) String text) {
+    }
+
+    /** A pin's wire end on a drawn symbol, in mm. Keep pins on the 2.54 mm grid so wires snap to them. */
+    public record SymbolPinSpec(@NotBlank @Size(max = 200) String number, double xMm, double yMm) {
+    }
+
+    /** A custom schematic symbol; pins must list every part pin exactly once. */
+    public record SymbolSpec(@NotNull @Size(max = 500) List<@NotNull @Valid SymbolShapeSpec> shapes,
+                             @NotNull @Size(max = 500) List<@NotNull @Valid SymbolPinSpec> pins) {
+    }
+
+    /**
      * A project-local part definition. IDs start with {@code project.}; a bare name is prefixed automatically.
      * Kind defaults to {@code generic} (schematic box symbol, no simulation model); a built-in kind may be used when
      * the pins and parameters match what its simulation model expects. Without pads the part is schematic-only.
-     * Version defaults to 1, footprint name to the part name and body to a grey box over the courtyard.
+     * Version defaults to 1, footprint name to the part name and body to a grey box over the courtyard. A null
+     * symbol uses the kind's built-in symbol (a pin box for generic parts).
      */
     public record PartSpec(@NotBlank @Size(max = 200) String id, String version, @NotBlank @Size(max = 200) String name,
                            String kind, @NotNull @Size(min = 1, max = 500) List<@NotNull @Valid PinSpec> pins,
                            @Size(max = 100) List<@NotNull ParameterView> parameters, String footprintName,
                            @Size(max = 500) List<@NotNull @Valid PadSpec> pads, double courtyardWidthMm,
-                           double courtyardHeightMm, @Valid BodySpec body) {
+                           double courtyardHeightMm, @Valid BodySpec body, @Valid SymbolSpec symbol) {
     }
 
     public record DefinitionView(String id, String version, String name, String kind, List<PinView> pins,
@@ -200,12 +226,17 @@ public final class ApiModels {
             @JsonSubTypes.Type(value = SetTraceLayerOp.class, name = "set_trace_layer"),
             @JsonSubTypes.Type(value = AddBoardTextOp.class, name = "add_board_text"),
             @JsonSubTypes.Type(value = UpdateBoardTextOp.class, name = "update_board_text"),
-            @JsonSubTypes.Type(value = DeleteBoardTextOp.class, name = "delete_board_text")})
+            @JsonSubTypes.Type(value = DeleteBoardTextOp.class, name = "delete_board_text"),
+            @JsonSubTypes.Type(value = AddSheetOp.class, name = "add_sheet"),
+            @JsonSubTypes.Type(value = RenameSheetOp.class, name = "rename_sheet"),
+            @JsonSubTypes.Type(value = DeleteSheetOp.class, name = "delete_sheet"),
+            @JsonSubTypes.Type(value = MoveToSheetOp.class, name = "move_to_sheet")})
     public sealed interface Operation permits PlaceOp, MoveOp, SetPropertiesOp, SetReferenceOp, DeleteComponentOp,
             ConnectOp, DisconnectOp, RenameNetOp, RenameProjectOp, SyncBoardOp, PlaceFootprintOp,
             UnplaceFootprintOp, SetBoardOp, RouteOp, AddTraceOp, DeleteTraceOp, DrawWireOp, DeleteWireOp,
             PlaceNetLabelOp, DeleteNetLabelOp, DefinePartOp, DeletePartOp, AddViaOp, DeleteViaOp, AddZoneOp,
-            DeleteZoneOp, AutorouteOp, SetTraceLayerOp, AddBoardTextOp, UpdateBoardTextOp, DeleteBoardTextOp {
+            DeleteZoneOp, AutorouteOp, SetTraceLayerOp, AddBoardTextOp, UpdateBoardTextOp, DeleteBoardTextOp,
+            AddSheetOp, RenameSheetOp, DeleteSheetOp, MoveToSheetOp {
         /** True when the operation removes user data and may need explicit approval. */
         default boolean destructive() {
             return false;
@@ -295,10 +326,14 @@ public final class ApiModels {
      * Draws a schematic wire. {@code from}/{@code to} are optional pin selectors; a missing end is free and is the
      * first/last of {@code points} (for example a T on an existing wire of {@code net}). The pins and {@code net} are
      * connected as with connect_pins, so drawing between two pins also creates or merges their nets. Name applies
-     * only when a new net is created.
+     * only when a new net is created. {@code sheet} (ID or name) places a wire with two free ends; otherwise the
+     * wire is on the sheet of its pins.
      */
     public record DrawWireOp(String from, String to, String net, @Size(max = 1000) List<@NotNull PointView> points,
-                             String name) implements Operation {
+                             String name, String sheet) implements Operation {
+        public DrawWireOp(String from, String to, String net, List<PointView> points, String name) {
+            this(from, to, net, points, name, null);
+        }
     }
 
     /** Removes wire graphics only; connectivity is unchanged. */
@@ -312,10 +347,35 @@ public final class ApiModels {
     /**
      * Labels a pin ({@code pin}) or a point ({@code xMm}/{@code yMm}) on {@code net} with {@code name}. The labelled
      * net is renamed to {@code name}, or merged into an existing net of that name, so equal labels connect pins
-     * without wires. An unconnected pin becomes a one-pin labelled net.
+     * without wires, on the same or different sheets. An unconnected pin becomes a one-pin labelled net.
+     * {@code sheet} (ID or name) is where a point label is shown; it defaults to the first sheet.
      */
     public record PlaceNetLabelOp(@NotBlank @Size(max = 200) String name, String pin, String net, Double xMm,
-                                  Double yMm) implements Operation {
+                                  Double yMm, String sheet) implements Operation {
+        public PlaceNetLabelOp(String name, String pin, String net, Double xMm, Double yMm) {
+            this(name, pin, net, xMm, yMm, null);
+        }
+    }
+
+    /** Adds an empty schematic sheet. Nets are project-wide: equal net labels connect pins across sheets. */
+    public record AddSheetOp(@NotBlank @Size(max = 200) String name) implements Operation {
+    }
+
+    /** {@code sheet} is a sheet ID or name. */
+    public record RenameSheetOp(@NotBlank String sheet, @NotBlank @Size(max = 200) String name) implements Operation {
+    }
+
+    /** Deletes a sheet with its components and the wires and labels drawn on it; the last sheet cannot be deleted. */
+    public record DeleteSheetOp(@NotBlank String sheet) implements Operation {
+        @Override
+        public boolean destructive() {
+            return true;
+        }
+    }
+
+    /** Moves components to a sheet; nets are kept, wires attached to the moved pins are removed. */
+    public record MoveToSheetOp(@NotNull @Size(min = 1, max = 5000) List<@NotBlank String> components,
+                                @NotBlank String sheet) implements Operation {
     }
 
     /** Removes a label; a net left with one pin and no labels is removed. */

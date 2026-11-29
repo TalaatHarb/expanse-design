@@ -259,6 +259,20 @@ public final class LiveSimulation {
                     double i = current.getOrDefault("1", 0.0);
                     yield new PartState(ref, kind, false, i, Quantity.format(i, "A"));
                 }
+                case "regulator-78xx", "regulator-lm317" -> {
+                    boolean fixed = kind.equals("regulator-78xx");
+                    double in = pinVoltage(ref, fixed ? "1" : "3");
+                    double setpoint = pinVoltage(ref, fixed ? "2" : "1")
+                            + (fixed ? c.value("outputVoltage") : CircuitSimulator.LM317_REFERENCE_VOLTS);
+                    double out = pinVoltage(ref, fixed ? "3" : "2");
+                    boolean regulating = in - c.value("dropoutVoltage") >= setpoint;
+                    if (!regulating) {
+                        raised.put(ref, new Alert(ref, "WARNING", "REGULATOR_DROPOUT", ref + " is in dropout: IN is "
+                                + Quantity.format(in, "V") + " but needs " + Quantity.format(setpoint
+                                + c.value("dropoutVoltage"), "V") + " to hold " + Quantity.format(setpoint, "V")));
+                    }
+                    yield new PartState(ref, kind, regulating, out, Quantity.format(out, "V"));
+                }
                 case "probe-logic" -> {
                     boolean high = pinVoltage(ref, "1") >= c.value("thresholdVoltage");
                     yield new PartState(ref, kind, high, high ? 1 : 0, high ? "H" : "L");

@@ -14,7 +14,7 @@ Java 21 is the minimum portable LTS target; development on Java 25 is supported.
 | --- | --- | --- |
 | expanse-domain | Immutable entities, identities, units, invariants | None |
 | expanse-dto | Transport records and input constraints | None |
-| expanse-library | Versioned built-in definitions (39 parts: passives, sources, switches/buttons, diodes/LEDs, transistors, op-amp, logic gates/flip-flops, 74HC ICs, 555, buzzer, probes) with pins, parameters, footprints and bodies | Domain |
+| expanse-library | Versioned built-in definitions (44 parts: passives, sources, switches/buttons, diodes/LEDs/Zeners, transistors, op-amp, 78xx/LM317 regulators, logic gates/flip-flops, 74HC ICs, 555, buzzer, probes) with pins, parameters, footprints and bodies | Domain |
 | expanse-schematic | Placement and explicit connectivity edits | Domain |
 | expanse-validation | Pure, revision-specific electrical rule checks | Domain |
 | expanse-simulation | MNA circuit simulator (DC operating point, transient), event-driven logic simulator, live (incremental) simulation, SPICE export and netlist parsing | Domain |
@@ -106,11 +106,13 @@ are namespaced library IDs plus explicit versions; instances embed an exact
 definition snapshot. Names, references, array positions, and coordinates are not
 electrical identities. Coordinates are explicit millimetres.
 
-The initial editor places components on the main sheet. Pins belong to at most
-one net. Connecting already-connected pins merges complete net memberships,
+A project has one or more sheets (a flat hierarchy). Components live on one
+sheet; nets are project-wide, so equal net labels on different sheets connect
+(global labels), while a wire may only join pins on its own sheet. Pins belong to
+at most one net. Connecting already-connected pins merges complete net memberships,
 preserving the first existing net ID in project order. Duplicate references,
-missing pins/sheets, duplicate IDs, and cross-sheet nets are rejected. Hierarchy
-is not inferred. Validation is a pure query and does not advance revisions.
+missing pins/sheets and duplicate IDs are rejected. Hierarchy is not inferred.
+Project parts may carry a drawn symbol whose pins map one-to-one to the part's pins. Validation is a pure query and does not advance revisions.
 Every successful edit advances the project revision once and immediately
 persists it. All edits (desktop, REST, MCP) are typed operations in a change set
 that is previewed or applied atomically against an expected revision; there is

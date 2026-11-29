@@ -129,6 +129,33 @@ class WorkbenchGuiTest extends FxRobot {
     }
 
     @Test
+    void keyboardSelectsAndNudgesPartsAndTheCanvasDescribesThem() throws Exception {
+        newProject("Keyboard");
+        placePart("Resistor", 20, 20);
+        placePart("Capacitor", 40, 20);
+        push(KeyCode.ESCAPE);
+        clickOn(screen(80, 60));
+        settle();
+        push(KeyCode.PAGE_DOWN);
+        settle();
+        assertThat(selected()).containsExactly("C1");
+        push(KeyCode.PAGE_DOWN);
+        settle();
+        assertThat(selected()).containsExactly("R1");
+        double x = component("R1").xMm();
+        push(KeyCode.RIGHT);
+        settle();
+        assertThat(component("R1").xMm()).isCloseTo(x + Symbols.GRID, within(1e-6));
+        var canvas = lookup("#schematic-canvas").query();
+        assertThat(fx(canvas::getAccessibleText)).startsWith("Schematic of Keyboard: 2 components")
+                .contains("Selected R1");
+        assertThat(fx(canvas::getAccessibleHelp)).contains("Page Down");
+        assertThat(fx(() -> lookup("#workbench-status").query().getScene().getRoot().lookupAll(".button").stream()
+                .filter(n -> n instanceof Button b && "\u25b6 Run live".equals(b.getText()))
+                .map(Node::getAccessibleText).findFirst().orElseThrow())).isEqualTo("Run live");
+    }
+
+    @Test
     void boxSelectMoveCopyPasteAndDeleteAGroup() throws Exception {
         newProject("Clipboard");
         placePart("Resistor", 20, 20);

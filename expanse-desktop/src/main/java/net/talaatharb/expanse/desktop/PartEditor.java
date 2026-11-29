@@ -14,7 +14,7 @@ import javafx.stage.Window;
 import net.talaatharb.expanse.dto.ApiModels.*;
 
 /**
- * Dialog for creating or editing a project part (symbol pins, parameters, footprint pads and 3D body). It produces a
+ * Dialog for creating or editing a project part (pins, parameters, a drawn symbol, footprint pads and 3D body). It produces a
  * {@link DefinePartOp} or a {@link DeletePartOp}; the server validates and applies it as one undoable revision.
  */
 final class PartEditor {
@@ -38,6 +38,9 @@ final class PartEditor {
     private final TextField bodyHeight = number(2);
     private final ColorPicker color = new ColorPicker(Color.web("#404040"));
     private final Label error = new Label();
+    private final SymbolEditorPane symbolEditor = new SymbolEditorPane(this::currentPins);
+    private final FootprintEditorPane footprintEditor = new FootprintEditorPane(pads, this::currentPins,
+            () -> new double[] {value(courtyardWidth), value(courtyardHeight)});
 
     private PartEditor() {
     }
@@ -143,13 +146,20 @@ final class PartEditor {
                 bodyDepth, new Label("H"), bodyHeight, color));
         error.setTextFill(Color.FIREBRICK);
         error.setWrapText(true);
-        grid.add(error, 0, row, 2, 1);
         footprint.setPromptText("defaults to the part name");
         GridPane.setHgrow(id, Priority.ALWAYS);
         var scroll = new ScrollPane(grid);
         scroll.setFitToWidth(true);
         scroll.setPadding(new Insets(8));
-        dialog.getDialogPane().setContent(scroll);
+        symbolEditor.setPadding(new Insets(8));
+        footprintEditor.setPadding(new Insets(8));
+        var tabs = new TabPane(new Tab("Definition", scroll), new Tab("Symbol", symbolEditor),
+                new Tab("Footprint", footprintEditor));
+        tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        tabs.setId("part-editor-tabs");
+        var content = new VBox(4, tabs, error);
+        VBox.setVgrow(tabs, Priority.ALWAYS);
+        dialog.getDialogPane().setContent(content);
         dialog.getDialogPane().setPrefSize(900, 760);
         dialog.getDialogPane().getButtonTypes().setAll(SAVE, ButtonType.CANCEL);
 
@@ -207,6 +217,7 @@ final class PartEditor {
             bodyDepth.setText("0");
             bodyHeight.setText("2");
             color.setValue(Color.web("#404040"));
+            symbolEditor.set(null);
             return;
         }
         id.setText(part.id());
@@ -226,6 +237,16 @@ final class PartEditor {
             bodyHeight.setText(PartForms.number(part.body().heightMm()));
             color.setValue(Color.web(part.body().color()));
         }
+        symbolEditor.set(part.symbol());
+    }
+
+    /** The pins as typed so far; the drawing editors show nothing for pins until the list parses. */
+    private List<PinSpec> currentPins() {
+        try {
+            return PartForms.pins(pins.getText());
+        } catch (IllegalArgumentException e) {
+            return List.of();
+        }
     }
 
     private PartSpec spec() {
@@ -240,7 +261,7 @@ final class PartEditor {
                 PartForms.pins(pins.getText()), PartForms.parameters(parameters.getText()),
                 footprint.getText().strip(), padList, value(courtyardWidth), value(courtyardHeight),
                 new BodySpec(padList.isEmpty() ? "none" : shape.getValue(), value(bodyWidth), value(bodyDepth),
-                        value(bodyHeight), hex));
+                        value(bodyHeight), hex), symbolEditor.value());
     }
 
     private boolean guard(Runnable action) {

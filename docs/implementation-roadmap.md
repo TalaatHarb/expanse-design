@@ -225,37 +225,58 @@ without changing that user-authored plan.
 - [x] Unit tests (legend clearance/rotation, mesh volume/orientation, STL/OBJ
   structure), server contract checks and a GUI journey exporting OBJ/STL/PNG.
 
+## R0n: implemented release-gate features
+
+- [x] Library: Zener diode (reverse breakdown), 78xx and LM317 regulators
+  (TO-220, dropout-limited behavioural models) and 74HC02/14 ICs (44 parts).
+- [x] Autosave/crash recovery: unsaved projects are copied every 30 s to the
+  local data folder (`expanse.autosave.interval-seconds`) and offered for
+  restore on the next start; saving or discarding removes the copy.
+- [x] MCP approvals bound to previews: destructive change sets need the
+  `previewToken` (HMAC of project, revision and operations) of an identical
+  `project.preview_changes`; `expanse.mcp.require-preview` extends it to all.
+- [x] Release supply chain: CycloneDX SBOM (JSON/XML) and grouped third-party
+  licence notices attached to every release.
+- [x] Accessibility: keyboard selection/nudging on the schematic, menu
+  mnemonics, accessible roles/text/help on the schematic, PCB, scope and
+  editor canvases; GUI journey for keyboard-only editing.
+- [x] Multi-sheet schematics with global labels: `add_sheet`, `rename_sheet`,
+  `move_to_sheet`, `delete_sheet` (35 operation types), sheet-aware wires and
+  point labels, sheet selector/menu, cross-sheet nets highlighted.
+- [x] Graphical symbol and footprint editors in the part editor: drawn symbols
+  (line/rect/circle/text, pin placement, box from pins) saved with the part in
+  schema 0.6 and used by the schematic; pad drag/add/delete on the footprint.
+
 ## Current state
 
-All R0a and R0c-R0m slices are implemented and covered by the `verify` build:
-39 library parts, schema 0.6, 31 change-set operation types, 52 MCP tools,
+All R0a and R0c-R0n slices are implemented and covered by the `verify` build:
+44 library parts, schema 0.6, 35 change-set operation types, 52 MCP tools,
 op/transient/logic and live simulation, a two-layer PCB with autorouting,
 zones, silkscreen and fabrication/exchange/artwork exports, a 3D view with
-model and render export, and eight TestFX GUI journeys against the real local
+model and render export, and nine TestFX GUI journeys against the real local
 server. The remaining R0 work is the release gate below.
 
 ## R0b: complete the foundation release gate
 
-1. Manually validate accessibility (keyboard-only use, focus order, contrast,
-   screen reader labels) and rendering on both first-class platforms. GUI
-   journeys already cover schematic, simulation, live simulation, PCB, 3D and
-   every export.
+1. Manually validate accessibility with real screen readers (NVDA/Orca),
+   contrast and focus order, and rendering on both first-class platforms. GUI
+   journeys already cover keyboard-only schematic editing, simulation, live
+   simulation, PCB, 3D and every export.
 2. Exercise an independent production MCP client on each supported OS. The
    existing wire-level protocol peer is a contract test, not that acceptance gate.
-3. Add graphical symbol/footprint drawing and hierarchical sheets/labels (wires,
-   net labels, multi-select, copy/paste, undo/redo and form-based part editing
-   exist).
-4. Add autosave/crash recovery UX, asset manifests, general extension JSON, and
+3. Add nested hierarchical sheet symbols and ports (flat multi-sheet designs
+   with global labels and graphical symbol/footprint editors exist).
+4. Add asset manifests, general extension JSON, and
    explicit compatibility reports for imports (KiCad and SPICE imports already
    report unsupported content as warnings).
-5. Bind MCP approvals to specific previews, persist change events, and add
-   per-user identities and richer audit records (undo/redo of any edit exists).
-6. Add library authoring, more parts (Zeners, regulators, more ICs) and explicit
-   library migration previews.
+5. Persist change events and add per-user identities and richer audit records
+   (preview-bound approvals and undo/redo of any edit exist).
+6. Add shared library authoring beyond project parts and explicit library
+   migration previews.
 7. Introduce server-side component/net pagination and caching keyed to revision
    once project sizes warrant it.
-8. Produce signed native installers, full license/SBOM review, release notices,
-   source provenance, and macOS feasibility evidence (unsigned portable/JAR
+8. Produce signed native installers, a manual licence review of the generated
+   notices, source provenance, and macOS feasibility evidence (unsigned portable/JAR
    releases and a server Docker image exist).
 9. Verify KiCad, IPC-D-356 and Gerber output in the target tools and with a
    fabricator (only structural and round-trip tests exist today).
@@ -269,16 +290,16 @@ verified on both first-class platforms.
 | --- | --- | --- |
 | ARC-001 | Headless domain/application tests; client dependency bans | Broader architecture rules as modules grow |
 | PRJ-001/002 | JSON round-trip, 0.1→0.6 migration, undo/redo history, H2 reopen, future-schema rejection, desktop session open/save/conflict tests, GUI save/reopen journey | Remote-mode GUI journey |
-| PRJ-003 / XPL-002 | Atomic file save, retained backup, Unicode/spaced paths, dirty tracking | Interrupted-save fault injection, recovery UX |
-| SCH-001/002/004 | Change-set placement/move/wire/delete, validation purity, GUI journeys for place/wire/group move/copy/paste/delete/undo and image export | Accessibility review |
-| SCH-003 | Co-located components never infer connectivity; wires and net labels drawn/merged/cleaned up with nets, 0.2→0.3→0.4 migration, GUI net-label journey | Hierarchical sheets and labels |
+| PRJ-003 / XPL-002 | Atomic file save, retained backup, Unicode/spaced paths, dirty tracking, autosave copies and recovery offers | Interrupted-save fault injection |
+| SCH-001/002/004 | Change-set placement/move/wire/delete, validation purity, GUI journeys for place/wire/group move/copy/paste/delete/undo, keyboard-only editing and image export | Screen-reader review |
+| SCH-003 | Co-located components never infer connectivity; wires and net labels drawn/merged/cleaned up with nets, 0.2→0.3→0.4 migration, GUI net-label journey, sheet add/rename/move/delete with labels connecting across sheets | Nested hierarchical sheet symbols |
 | LIB-002 | Exact definition snapshot/version round-trip | Library update/migration workflow |
 | VAL-001/002 | Structured stable findings per part kind; unchanged revisions | More electrical rules |
 | SIM (R1) | Reference circuits: dividers, RC/RL transients, switch events, BJT/MOS operating points, diode/LED, op-amp feedback (integrator, Schmitt, relaxation oscillator), 555 astable frequency, four-state logic and flip-flops, live sessions (engine, service, REST/MCP, GUI), SPICE export/import | AC analysis; engine evaluation vs ngspice/Xyce; cancellation |
 | PCB (R2) | Sync/place/route, vias, zone fill, autorouter, layer moves, silkscreen text and footprint legend, ratsnest, shorts/clearance/outline DRC; Gerber/drill/BOM/placement/IPC-D-356/job files, fabrication zip, DXF, KiCad export/import round trip, printable artwork; GUI layout/export journeys | Validation in KiCad and real fabricator output; footprint library breadth |
 | 3D (R3) | Body derivation, collisions/overhang, STL/OBJ importer tests, STL/OBJ/MTL export (closed outward meshes), GUI model and render export | STEP import/export, true solid clearance |
-| MCP-001/005/006 | Stdio handshake, discovery under each policy, annotations, operation schema (31 operation types) | Real-client OS acceptance |
-| MCP-003 | Shared change engine, stale-revision rejection, reader token cannot apply, undo/redo of any edit | Preview-bound approvals, persisted change events |
+| MCP-001/005/006 | Stdio handshake, discovery under each policy, annotations, operation schema (35 operation types) | Real-client OS acceptance |
+| MCP-003 | Shared change engine, stale-revision rejection, reader token cannot apply, undo/redo of any edit, preview-bound approval tokens | Persisted change events |
 | XPL-001 | CI configuration for Windows/Linux and Java 21/25 | CI results must be observed after push |
 | SEC-001 | Strict schema/size/identity checks, read-only token tests, SPICE and KiCad importers that reject or report unsupported content | Fuzzing of importers; general asset import |
 

@@ -120,7 +120,8 @@ public final class WorkbenchApplication extends Application implements Workbench
             context = next;
             api = client;
             localServer = server;
-            session = new ProjectSession(client);
+            session = new ProjectSession(client, new Autosave(LocalServer.dataDirectory(next.getEnvironment())
+                    .resolve("autosave")));
         } catch (Exception e) {
             server.close();
             if (next != null) {
@@ -183,6 +184,8 @@ public final class WorkbenchApplication extends Application implements Workbench
         stage.setOnCloseRequest(e -> {
             if (!confirmDiscard("closing")) {
                 e.consume();
+            } else {
+                abandonAutosave();
             }
         });
         updateTitle();
@@ -193,9 +196,12 @@ public final class WorkbenchApplication extends Application implements Workbench
             return;
         }
         connected();
+        startAutosave();
         String open = property("expanse.open");
         if (open != null && !open.isBlank()) {
             openFile(Path.of(open), true);
+        } else {
+            offerRecovery();
         }
         String capture = property("expanse.desktop.capture-dir");
         if (capture != null && !capture.isBlank()) {
@@ -402,7 +408,7 @@ public final class WorkbenchApplication extends Application implements Workbench
                 Platform.runLater(assembly::saveRender);
             }
         });
-        var file = new Menu("File", null, newProject, fromSample, open, openServer, new SeparatorMenuItem(), save, saveAs,
+        var file = new Menu("_File", null, newProject, fromSample, open, openServer, new SeparatorMenuItem(), save, saveAs,
                 new SeparatorMenuItem(), importSpice, exportSpice, importKiCad, exportFabrication, boardFiles,
                 schematicImage, chartImage, modelFile, modelRender,
                 artwork, new SeparatorMenuItem(), reload, close, new SeparatorMenuItem(), settings, new SeparatorMenuItem(), exit);
@@ -413,7 +419,7 @@ public final class WorkbenchApplication extends Application implements Workbench
         var duplicate = item("Duplicate", "Shortcut+D", () -> clipboard(null, schematic::duplicate));
         var selectAll = item("Select all", "Shortcut+A", () -> clipboard(TextInputControl::selectAll,
                 schematic::selectAll));
-        var edit = new Menu("Edit", null, undoItem, redoItem, new SeparatorMenuItem(), cut, copy, paste, duplicate,
+        var edit = new Menu("_Edit", null, undoItem, redoItem, new SeparatorMenuItem(), cut, copy, paste, duplicate,
                 new SeparatorMenuItem(), selectAll);
 
         var rename = item("Rename project...", null, this::renameProject);
@@ -434,10 +440,10 @@ public final class WorkbenchApplication extends Application implements Workbench
             tabs.getSelectionModel().select(0);
             schematic.openPartEditor(null);
         });
-        var design = new Menu("Design", null, rename, validate, simulate, runLive, sync, new SeparatorMenuItem(), parts);
+        var design = new Menu("_Design", null, rename, validate, simulate, runLive, sync, new SeparatorMenuItem(), parts);
 
         var about = item("About and MCP setup", null, this::about);
-        return new MenuBar(file, edit, design, new Menu("Help", null, about));
+        return new MenuBar(file, edit, design, new Menu("_Help", null, about));
     }
 
     /**
@@ -591,6 +597,115 @@ public final class WorkbenchApplication extends Application implements Workbench
     }
 
     // ---- Project lifecycle ----
+
+    private void startAutosave() {
+        long seconds = Autosave.DEFAULT_INTERVAL.toSeconds();
+        String configured = property(Autosave.INTERVAL_PROPERTY);
+        if (configured != null && !configured.isBlank()) {
+            try {
+                seconds = Long.parseLong(configured.strip());
+            } catch (NumberFormatException e) {
+                status("Ignoring " + Autosave.INTERVAL_PROPERTY + "=" + configured + " (not a number of seconds)");
+            }
+        }
+        if (seconds <= 0) {
+            return;
+        }
+        var timeline = new javafx.animation.Timeline(new javafx.animation.KeyFrame(Duration.seconds(seconds),
+                e -> autosaveTick()));
+        timeline.setCycleCount(javafx.animation.Animation.INDEFINITE);
+        timeline.play();
+    }
+
+    /** Queues a recovery copy behind any pending requests; quiet unless it fails. */
+    private void autosaveTick() {
+        ProjectSession target = session;
+        if (target == null || current == null || !dirty) {
+            return;
+        }
+        worker.submit(() -> {
+            try {
+                target.autosave();
+            } catch (Exception e) {
+                Platform.runLater(() -> status("Autosave failed: " + message(e)));
+            }
+        });
+    }
+
+    /** The user chose to close without saving: the recovery copy is no longer wanted. */
+    private void abandonAutosave() {
+        ProjectSession target = session;
+        if (target == null || current == null) {
+            return;
+        }
+        UUID id = current.id();
+        try {
+            worker.submit(() -> {
+                target.discardAutosave(id);
+                return null;
+            }).get(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception e) {
+            // leaving the copy behind only means a recovery prompt on the next start
+        }
+    }
+
+    /** Offers to reopen projects whose unsaved changes were interrupted by a crash or a killed process. */
+    private void offerRecovery() {
+        run(session::pendingAutosaves, entries -> {
+            if (entries.isEmpty()) {
+                return;
+            }
+            var list = new ListView<Autosave.Entry>();
+            list.setId("recovery-list");
+            list.getItems().setAll(entries);
+            list.getSelectionModel().selectFirst();
+            list.setPrefSize(560, Math.min(240, 40 + entries.size() * 26));
+            list.setCellFactory(view -> new ListCell<>() {
+                @Override
+                protected void updateItem(Autosave.Entry item, boolean empty) {
+                    super.updateItem(item, empty);
+                    setText(empty || item == null ? null : item.name() + "  (revision " + item.revision() + ", "
+                            + java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+                            .format(item.savedAt().atZone(java.time.ZoneId.systemDefault())) + ", "
+                            + (item.originalFile() == null ? "never saved to a file" : item.originalFile()) + ")");
+                }
+            });
+            var recover = new ButtonType("Recover", ButtonBar.ButtonData.OK_DONE);
+            var discard = new ButtonType("Discard all", ButtonBar.ButtonData.OTHER);
+            var later = new ButtonType("Later", ButtonBar.ButtonData.CANCEL_CLOSE);
+            var dialog = new Dialog<ButtonType>();
+            dialog.setTitle("Recover unsaved work");
+            dialog.setHeaderText("Expanse Design closed before these projects were saved to a file");
+            dialog.initOwner(stage);
+            var hint = new Label("Recovering reopens the newest copy (the server revision or the autosave) and "
+                    + "re-attaches its file; save to keep it.");
+            hint.setWrapText(true);
+            hint.setMaxWidth(560);
+            dialog.getDialogPane().setContent(new VBox(8, hint, list));
+            dialog.getDialogPane().getButtonTypes().setAll(recover, discard, later);
+            dialog.getDialogPane().lookupButton(recover).disableProperty()
+                    .bind(list.getSelectionModel().selectedItemProperty().isNull());
+            var choice = dialog.showAndWait().orElse(later);
+            if (choice == recover) {
+                Autosave.Entry entry = list.getSelectionModel().getSelectedItem();
+                run(() -> {
+                    session.recover(entry);
+                    return state(null);
+                }, state -> {
+                    publish(state);
+                    status("Recovered \"" + entry.name() + "\" at revision " + state.snapshot().revision()
+                            + "; save to keep it");
+                });
+            } else if (choice == discard) {
+                run(() -> {
+                    for (var entry : entries) {
+                        session.discardAutosave(entry.projectId());
+                    }
+                    return entries.size();
+                }, count -> status("Discarded " + count + " recovery cop" + (count == 1 ? "y" : "ies")));
+            }
+        });
+    }
 
     /** Must run on the worker thread. */
     private State state(List<Diagnostic> diagnostics) {

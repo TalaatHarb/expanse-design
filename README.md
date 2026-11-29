@@ -43,9 +43,24 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
   label are connected without wires), multi-select (box or Shift/Ctrl-click) with
   group move/rotate/delete, cut/copy/paste/duplicate, net rename/disconnect,
   property editing, electrical rule checks.
+- **Multi-sheet schematics**: add, rename and delete sheets and move parts between
+  them (*Sheets* menu and selector). Nets are project-wide: equal net labels on
+  different sheets connect, and labels of nets that span sheets are drawn purple.
+- **Keyboard and screen readers**: Page Up/Down cycle through parts, arrow keys
+  nudge the selection (Shift: four steps), R/Delete/S/P/W/L/F shortcuts, menu
+  mnemonics (Alt+F/E/D/H), and the schematic, PCB and scope canvases describe
+  their contents to assistive technology.
 - **Part editor**: project-specific parts with pins, parameters, DIP/SIP pad
   generator, courtyard and 3D body; `generic` parts or parts that reuse a
-  built-in simulation model. Parts are stored inside the project file.
+  built-in simulation model. A *Symbol* tab draws the schematic symbol (lines,
+  rectangles, circles, text, start from a box) and places each pin's wire end; a
+  *Footprint* tab shows the pads and courtyard and drags, adds and deletes pads.
+  Parts are stored inside the project file.
+- **Library**: 44 built-in parts, including Zener diodes, 78xx and LM317
+  regulators and 74HC00/02/04/08/14/32/74/86/107 logic ICs.
+- **Autosave and crash recovery**: unsaved projects are copied every 30 s
+  (`-Dexpanse.autosave.interval-seconds`) to the local data folder; after a crash
+  the desktop offers to restore them on the next start.
 - **Undo/redo** (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z) for every edit, from the desktop,
   REST or MCP; each step is a new revision so other clients see it.
 - **Simulation**: in-house MNA engine (DC operating point and transient with
@@ -66,7 +81,7 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
   a rolling scope, and alerts flag LED overcurrent, resistor overpower and
   short circuits. Pause, step and speed (real time down to 10 µs/s) controls;
   edits restart the session. Live clicks never change the saved design.
-  New parts: push button, buzzer, voltage/current/logic probes (39 library parts).
+  New parts: push button, buzzer, voltage/current/logic probes.
 - **PCB**: board outline and rules, footprint sync/placement, two-layer
   routing, vias, copper zones (pours) filled around foreign copper with
   clearance, a grid autorouter that uses both layers and vias, ratsnest,
@@ -116,9 +131,9 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
 
 All edits from the desktop, REST and MCP go through one transactional change-set
 engine: a batch of operations is previewed or applied as a single revision.
-Not yet implemented: hierarchical sheets/labels, graphical symbol/footprint
-drawing, AC analysis and SPICE transient/AC directives, autosave/crash recovery,
-STEP import and true solid clearance, signed native installers.
+Not yet implemented: nested hierarchical sheet symbols, AC analysis and SPICE
+transient/AC directives, STEP import and true solid clearance, signed native
+installers.
 
 ## Downloads
 
@@ -131,6 +146,8 @@ Every `v*` tag publishes a [GitHub release](../../releases) containing:
 | `expanse-server-<version>.jar` | Headless server for shared/remote use; requires `EXPANSE_API_TOKEN`. |
 | `expanse-mcp-<version>.jar` | MCP stdio bridge for AI agents (see [MCP](#mcp)). |
 | `ghcr.io/talaatharb/expanse-server:<version>` | Docker image of the headless server (linux/amd64, linux/arm64). |
+| `expanse-design-<version>-sbom.cdx.json` / `.xml` | CycloneDX SBOM of every runtime dependency. |
+| `expanse-design-<version>-THIRD-PARTY-NOTICES.txt` | Third-party licences, grouped by licence. |
 | `SHA256SUMS.txt` | Checksums. |
 
 Run the server image with a persistent volume (it listens on all interfaces
@@ -361,7 +378,9 @@ autorouting, trace layers, silkscreen text, SPICE import, undo/redo) and 3 destr
 (delete component, delete project, KiCad board import). Policy
 switches: `--expanse.mcp.allow-mutations=false` exposes only read and live tools;
 `--expanse.mcp.allow-destructive=true` additionally exposes deletes and lets
-`project.apply_changes` run destructive operations. Every tool carries MCP
+`project.apply_changes` run destructive operations, but only with the `previewToken` from a matching
+`project.preview_changes` call (an approval bound to that exact revision and operation list);
+`--expanse.mcp.require-preview=true` requires that preview step for every change set. Every tool carries MCP
 read-only/destructive/idempotent hints. See [MCP and security](docs/architecture/mcp.md).
 
 ## Development

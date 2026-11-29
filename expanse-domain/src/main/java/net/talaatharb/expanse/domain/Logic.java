@@ -99,6 +99,16 @@ public final class Logic {
         parts.put("logic-74hc107", new Part("logic-74hc107", List.of(
                 new Unit(Function.JKFF, List.of("1", "12", "4", "13"), List.of("3", "2"), true),
                 new Unit(Function.JKFF, List.of("8", "9", "11", "10"), List.of("5", "6"), true)), "14", "7"));
+        // 74HC02 NOR has its own pinout: 1Y 1A 1B 2Y 2A 2B GND 3A 3B 3Y 4A 4B 4Y VCC
+        parts.put("logic-74hc02", new Part("logic-74hc02", List.of(
+                new Unit(Function.NOR, List.of("2", "3"), List.of("1")),
+                new Unit(Function.NOR, List.of("5", "6"), List.of("4")),
+                new Unit(Function.NOR, List.of("8", "9"), List.of("10")),
+                new Unit(Function.NOR, List.of("11", "12"), List.of("13"))), "14", "7"));
+        // 74HC14 Schmitt-trigger inverters share the 74HC04 pinout; hysteresis is not modelled
+        parts.put("logic-74hc14", new Part("logic-74hc14", List.of(
+                inverter("1", "2"), inverter("3", "4"), inverter("5", "6"),
+                inverter("9", "8"), inverter("11", "10"), inverter("13", "12")), "14", "7"));
         PARTS = java.util.Collections.unmodifiableMap(parts);
     }
 

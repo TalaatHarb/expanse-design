@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import feign.FeignException;
 import io.modelcontextprotocol.json.jackson.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
@@ -12,6 +13,13 @@ import io.modelcontextprotocol.spec.McpSchema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.lang.reflect.ParameterizedType;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Base64;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
@@ -63,6 +71,8 @@ public final class WorkbenchTools {
     private final ObjectMapper mapper;
     private final ObjectMapper operationReader;
     private final McpPolicy policy;
+    /** Per-process key: preview tokens are only valid for the bridge instance that issued them. */
+    private final byte[] previewKey = randomKey();
 
     public WorkbenchTools(WorkbenchApi api, ObjectMapper mapper, McpPolicy policy) {
         this.api = api;
@@ -273,8 +283,17 @@ public final class WorkbenchTools {
                         + "Selectors accept UUIDs, references (R1), REF.PIN pins and net names.",
                 Kind.READ, List.of(req("projectId", UUID_SCHEMA), req("expectedRevision", REVISION),
                         req("operations", operationsSchema()), opt("includeSnapshot", Map.of("type", "boolean"))),
-                args -> trim(api.previewChanges(args.uuid("projectId"), changeSet(args, false)),
-                        args.has("includeSnapshot") && args.bool("includeSnapshot")));
+                args -> {
+                    UUID projectId = args.uuid("projectId");
+                    var changes = changeSet(args, false);
+                    var result = trim(api.previewChanges(projectId, changes),
+                            args.has("includeSnapshot") && args.bool("includeSnapshot"));
+                    Map<String, Object> response = mapper.convertValue(result, new TypeReference<>() { });
+                    response.put("previewToken", previewToken(projectId, changes));
+                    response.put("approval", "Show these changes to the user; pass previewToken to "
+                            + "project.apply_changes with the same expectedRevision and operations to apply them.");
+                    return response;
+                });
         // ---- Live simulation (server-side sessions; the design itself is never modified) ----
         add(tools, "simulation.live_start", "Start live simulation",
                 "Start a live (interactive) transient simulation of the current revision on the server. It keeps "
@@ -341,9 +360,14 @@ public final class WorkbenchTools {
         add(tools, "project.apply_changes", "Apply change set",
                 "Atomically apply a list of operations as a single new revision. "
                         + (policy.allowDestructive() ? "" : "Destructive operations are disabled by policy. ")
-                        + "Use project.preview_changes first for large edits.",
+                        + (policy.requirePreview() ? "Every change set must first be previewed with "
+                        + "project.preview_changes and approved by the user; pass the returned previewToken. "
+                        : "Change sets with destructive operations must first be previewed with "
+                        + "project.preview_changes and approved by the user; pass the returned previewToken. "
+                        + "Use project.preview_changes first for large edits."),
                 Kind.WRITE, List.of(req("projectId", UUID_SCHEMA), req("expectedRevision", REVISION),
-                        req("operations", operationsSchema()), opt("includeSnapshot", Map.of("type", "boolean"))),
+                        req("operations", operationsSchema()), opt("previewToken", TEXT),
+                        opt("includeSnapshot", Map.of("type", "boolean"))),
                 args -> trim(api.applyChanges(args.uuid("projectId"), changeSet(args, true)),
                         args.has("includeSnapshot") && args.bool("includeSnapshot")));
         add(tools, "schematic.place_component", "Place component",
@@ -373,22 +397,28 @@ public final class WorkbenchTools {
         add(tools, "schematic.draw_wire", "Draw wire",
                 "Draw a schematic wire (graphics) from a pin to a pin through optional bend points (mm). Leave from "
                         + "or to empty for a free end at the first/last point, for example a T on a wire of net. "
-                        + "The pins (and net) are connected as with schematic.connect_pins.",
+                        + "The pins (and net) are connected as with schematic.connect_pins. A wire with two free ends "
+                        + "goes on sheet (ID or name; default first sheet); wires cannot join pins on different sheets.",
                 Kind.WRITE, List.of(req("projectId", UUID_SCHEMA), req("expectedRevision", REVISION),
                         opt("from", PIN), opt("to", PIN), opt("net", TEXT),
-                        opt("points", schema(new TypeReference<List<PointView>>() { }.getType())), opt("name", TEXT)),
+                        opt("points", schema(new TypeReference<List<PointView>>() { }.getType())), opt("name", TEXT),
+                        opt("sheet", TEXT)),
                 args -> single(args, new DrawWireOp(args.optionalString("from"), args.optionalString("to"),
                         args.optionalString("net"), args.has("points") ? operationReader.convertValue(
                         args.values.get("points"), new TypeReference<List<PointView>>() { }) : null,
-                        args.optionalString("name"))));
+                        args.optionalString("name"), args.optionalString("sheet"))));
         add(tools, "schematic.place_net_label", "Place net label",
                 "Label a pin (or a point on net) with a net name. The net is renamed to name, or merged into an "
                         + "existing net of that name, so equal labels connect pins without wires. An unconnected "
-                        + "labelled pin becomes a one-pin net.",
+                        + "labelled pin becomes a one-pin net. Labels are global: equal labels on different sheets "
+                        + "connect too. A point label is shown on sheet (ID or name; default first sheet). Manage "
+                        + "sheets with add_sheet, rename_sheet, move_to_sheet and delete_sheet in project.apply_changes.",
                 Kind.WRITE, List.of(req("projectId", UUID_SCHEMA), req("expectedRevision", REVISION),
-                        req("name", TEXT), opt("pin", PIN), opt("net", TEXT), opt("xMm", NUMBER), opt("yMm", NUMBER)),
+                        req("name", TEXT), opt("pin", PIN), opt("net", TEXT), opt("xMm", NUMBER), opt("yMm", NUMBER),
+                        opt("sheet", TEXT)),
                 args -> single(args, new PlaceNetLabelOp(args.string("name"), args.optionalString("pin"),
-                        args.optionalString("net"), args.optionalNumber("xMm"), args.optionalNumber("yMm"))));
+                        args.optionalString("net"), args.optionalNumber("xMm"), args.optionalNumber("yMm"),
+                        args.optionalString("sheet"))));
         add(tools, "parts.define", "Define custom part",
                 "Create or replace a project part: pins, optional parameters, pads (a physical footprint; omit for "
                         + "a schematic-only part), courtyard and body. Kind defaults to generic (no simulation model). "
@@ -539,7 +569,38 @@ public final class WorkbenchTools {
                 }
             }
         }
-        return new ChangeSet(args.longValue("expectedRevision"), operations);
+        var changes = new ChangeSet(args.longValue("expectedRevision"), operations);
+        if (applying && (policy.requirePreview() || operations.stream().anyMatch(Operation::destructive))) {
+            String token = args.has("previewToken") ? args.string("previewToken") : "";
+            if (!MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),
+                    previewToken(args.uuid("projectId"), changes).getBytes(StandardCharsets.UTF_8))) {
+                throw new PolicyException((token.isEmpty() ? "This change set needs approval: "
+                        : "previewToken does not match this project revision and operation list: ")
+                        + "call project.preview_changes with the same expectedRevision and operations, show the "
+                        + "result to the user and pass its previewToken.");
+            }
+        }
+        return changes;
+    }
+
+    private static byte[] randomKey() {
+        var key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        return key;
+    }
+
+    /** HMAC of project, base revision and canonical operations: binds an approval to exactly what was previewed. */
+    String previewToken(UUID projectId, ChangeSet changes) {
+        try {
+            var mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(previewKey, "HmacSHA256"));
+            mac.update((projectId + "|" + changes.expectedRevision() + "|").getBytes(StandardCharsets.UTF_8));
+            mac.update(operationReader.writer().with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                    .writeValueAsBytes(changes.operations()));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal());
+        } catch (GeneralSecurityException | JsonProcessingException e) {
+            throw new IllegalStateException("Cannot compute preview token", e);
+        }
     }
 
     private static ChangeResult trim(ChangeResult result, boolean includeSnapshot) {

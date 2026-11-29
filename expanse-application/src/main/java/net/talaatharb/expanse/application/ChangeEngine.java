@@ -265,10 +265,37 @@ public final class ChangeEngine {
                         "A label on a net needs xMm and yMm");
                 UUID id = UUID.randomUUID();
                 Project next = editor.placeLabel(p, id, op.name(), onPin ? pin(p, op.pin()) : null,
-                        onPin ? null : net(p, op.net()).id(), onPin ? null : new Point(op.xMm(), op.yMm()));
+                        onPin ? null : net(p, op.net()).id(), onPin ? null : new Point(op.xMm(), op.yMm()),
+                        onPin || blank(op.sheet()) ? null : sheet(p, op.sheet()).id());
                 created.add(new CreatedObject("net_label", op.name(), id));
                 changes.add("Labelled " + (onPin ? op.pin() : "net " + op.net()) + " as " + op.name());
                 yield next;
+            }
+            case AddSheetOp op -> {
+                UUID id = UUID.randomUUID();
+                created.add(new CreatedObject("sheet", op.name(), id));
+                changes.add("Added sheet " + op.name());
+                yield editor.addSheet(p, id, op.name());
+            }
+            case RenameSheetOp op -> {
+                var sheet = sheet(p, op.sheet());
+                changes.add("Renamed sheet " + sheet.name() + " to " + op.name());
+                yield editor.renameSheet(p, sheet.id(), op.name());
+            }
+            case DeleteSheetOp op -> {
+                var sheet = sheet(p, op.sheet());
+                long count = p.components().stream().filter(c -> c.sheetId().equals(sheet.id())).count();
+                changes.add("Deleted sheet " + sheet.name() + (count > 0 ? " and its " + count + " component(s)" : ""));
+                yield editor.deleteSheet(p, sheet.id());
+            }
+            case MoveToSheetOp op -> {
+                Design.require(op.components() != null && !op.components().isEmpty(),
+                        "move_to_sheet needs components");
+                var sheet = sheet(p, op.sheet());
+                var components = op.components().stream().map(c -> component(p, c)).toList();
+                changes.add("Moved " + String.join(", ", components.stream().map(Component::reference).toList())
+                        + " to sheet " + sheet.name());
+                yield editor.moveToSheet(p, components.stream().map(Component::id).toList(), sheet.id());
             }
             case DeleteNetLabelOp op -> {
                 changes.add("Deleted net label " + op.labelId());
@@ -335,7 +362,8 @@ public final class ChangeEngine {
         created.add(new CreatedObject("wire", net.name(), id));
         changes.add("Drew wire " + (op.from() == null ? "(free)" : op.from()) + " to "
                 + (op.to() == null ? "(free)" : op.to()) + " on " + net.name() + (joined ? " (connected)" : ""));
-        return editor.addWire(connected, net.id(), new Wire(id, from, to, points));
+        UUID sheet = from != null || to != null || blank(op.sheet()) ? null : sheet(p, op.sheet()).id();
+        return editor.addWire(connected, net.id(), new Wire(id, from, to, points, sheet));
     }
 
     /** Project parts take precedence over library parts. */
@@ -375,6 +403,15 @@ public final class ChangeEngine {
                     + selector);
         }
         return project.component(selector.substring(0, dot)).pin(selector.substring(dot + 1)).id();
+    }
+
+    /** Resolves a sheet by UUID or (case-insensitive) name. */
+    public static Design.Sheet sheet(Project project, String selector) {
+        Design.require(selector != null && !selector.isBlank(), "A sheet name or ID is required");
+        UUID id = uuid(selector);
+        return project.sheets().stream()
+                .filter(s -> id != null ? s.id().equals(id) : s.name().equalsIgnoreCase(selector.strip()))
+                .findFirst().orElseThrow(() -> new DesignException("SHEET_NOT_FOUND", "Sheet not found: " + selector));
     }
 
     public static Net net(Project project, String selector) {

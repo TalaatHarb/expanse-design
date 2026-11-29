@@ -73,6 +73,69 @@ public final class SchematicEditor {
         return withNets(project, components, shrink(project.nets(), pins), placements);
     }
 
+    // ---- Sheets (flat hierarchy: nets are project-wide, equal labels connect across sheets) ----
+
+    public Project addSheet(Project project, UUID sheetId, String name) {
+        var sheets = new ArrayList<>(project.sheets());
+        sheets.add(new Design.Sheet(sheetId, name));
+        return project.withSheets(sheets, project.components(), project.nets(), project.board());
+    }
+
+    public Project renameSheet(Project project, UUID sheetId, String name) {
+        project.sheet(sheetId);
+        var sheets = project.sheets().stream()
+                .map(s -> s.id().equals(sheetId) ? new Design.Sheet(sheetId, name) : s).toList();
+        return project.withSheets(sheets, project.components(), project.nets(), project.board());
+    }
+
+    /** Deletes a sheet with its components and the wires and labels drawn on it; the last sheet cannot go. */
+    public Project deleteSheet(Project project, UUID sheetId) {
+        project.sheet(sheetId);
+        require(project.sheets().size() > 1, "LAST_SHEET", "A project needs at least one sheet");
+        Project next = project;
+        for (var c : project.components()) {
+            if (c.sheetId().equals(sheetId)) {
+                next = delete(next, c.id());
+            }
+        }
+        final Project trimmed = next;
+        var nets = new ArrayList<Net>();
+        for (Net n : trimmed.nets()) {
+            var wires = n.wires().stream().filter(w -> !trimmed.sheetOf(w).equals(sheetId)).toList();
+            var labels = n.labels().stream().filter(l -> !trimmed.sheetOf(l).equals(sheetId)).toList();
+            if (n.pinIds().size() >= 2 || (n.pinIds().size() == 1 && !labels.isEmpty())) {
+                nets.add(new Net(n.id(), n.name(), n.pinIds(), wires, labels));
+            }
+        }
+        var sheets = trimmed.sheets().stream().filter(s -> !s.id().equals(sheetId)).toList();
+        Set<UUID> netIds = new HashSet<>(nets.stream().map(Net::id).toList());
+        var withNets = trimmed.withSheets(sheets, trimmed.components(), nets,
+                trimmed.board().onlyNets(netIds));
+        return withNets.committed(project.revision());
+    }
+
+    /**
+     * Moves components to another sheet. Their nets are unchanged; wires attached to their pins are removed because a
+     * wire cannot span sheets (equal net labels connect across sheets instead).
+     */
+    public Project moveToSheet(Project project, List<UUID> componentIds, UUID sheetId) {
+        project.sheet(sheetId);
+        Set<UUID> moved = new HashSet<>(componentIds);
+        componentIds.forEach(project::component);
+        Set<UUID> pins = new HashSet<>();
+        var components = project.components().stream().map(c -> {
+            if (!moved.contains(c.id()) || c.sheetId().equals(sheetId)) {
+                return c;
+            }
+            c.pins().forEach(p -> pins.add(p.id()));
+            return new Component(c.id(), sheetId, c.reference(), c.definition(), c.position(), c.rotation(),
+                    c.properties(), c.pins());
+        }).toList();
+        var nets = project.nets().stream().map(n -> n.withWires(n.wires().stream()
+                .filter(w -> pins.stream().noneMatch(w::touches)).toList())).toList();
+        return project.withSheets(project.sheets(), components, nets, project.board());
+    }
+
     public Project connect(Project project, String name, List<UUID> selectedPins) {
         Design.require(selectedPins != null && selectedPins.size() >= 2, "Select at least two pins");
         var members = new LinkedHashSet<>(selectedPins);
@@ -95,6 +158,12 @@ public final class SchematicEditor {
      * is how labels connect pins without drawn wires. A labelled pin that is not yet connected forms a one-pin net.
      */
     public Project placeLabel(Project project, UUID labelId, String name, UUID pinId, UUID netId, Point at) {
+        return placeLabel(project, labelId, name, pinId, netId, at, null);
+    }
+
+    /** As above; a free label ({@code at}) is shown on {@code sheetId}, or the first sheet when null. */
+    public Project placeLabel(Project project, UUID labelId, String name, UUID pinId, UUID netId, Point at,
+                              UUID sheetId) {
         Design.require((pinId == null) != (netId == null), "Label a pin, or a point on a net");
         Design.require(netId == null || at != null, "A label on a net needs a point");
         Net source;
@@ -108,7 +177,10 @@ public final class SchematicEditor {
             source = net(project, netId);
             sourcePins = source.pinIds();
         }
-        var label = new NetLabel(labelId, pinId, pinId == null ? at : null);
+        if (sheetId != null) {
+            project.sheet(sheetId);
+        }
+        var label = new NetLabel(labelId, pinId, pinId == null ? at : null, pinId == null ? sheetId : null);
         Net target = project.nets().stream().filter(n -> n.name().equals(name) && n != source).findFirst()
                 .orElse(null);
         var merged = new ArrayList<Net>();

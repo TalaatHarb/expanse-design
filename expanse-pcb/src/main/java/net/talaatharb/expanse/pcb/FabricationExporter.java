@@ -225,6 +225,8 @@ public final class FabricationExporter {
             case "inductor" -> "inductance";
             case "voltage-source", "power-rail" -> "voltage";
             case "led" -> "color";
+            case "zener" -> "zenerVoltage";
+            case "regulator-78xx" -> "outputVoltage";
             default -> null;
         };
         String value = parameter == null ? null : c.properties().get(parameter);

@@ -17,6 +17,15 @@ tools and destructive operations inside change sets need
 annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
 `openWorldHint=false`) so clients can ask for approval appropriately.
 
+Preview-bound approvals: `project.preview_changes` returns a `previewToken`, an
+HMAC (per-bridge random key) of the project id, `expectedRevision` and the
+canonical operation list. `project.apply_changes` rejects a change set that
+contains destructive operations with `POLICY_DENIED` unless it carries the token
+of an identical preview, so the agent must show the user exactly what will be
+removed before applying it. A stale revision or any changed operation
+invalidates the token. `expanse.mcp.require-preview=true` (default false)
+extends the preview-then-apply step to every `project.apply_changes` call.
+
 | Kind | Tools |
 | --- | --- |
 | Read (23) | design.get_capabilities, project.list, project.list_samples, project.get_summary, project.get_snapshot, schematic.list_components, schematic.get_component, schematic.list_nets, schematic.get_net, library.search_components, parts.list, design.get_violations, simulation.run, pcb.get_board, pcb.get_analysis, assembly.get_scene, assembly.check, project.get_history, project.preview_changes, pcb.export_fabrication, pcb.export_artwork, pcb.export_file, simulation.export_spice |
@@ -47,10 +56,17 @@ connecting the end pins as a side effect, so connectivity is always the net's pi
 membership. `schematic.place_net_label` (and `place_net_label`) labels a pin or
 a free point with a net name; a pin labelled with an existing net's name joins
 that net, so labels connect pins without wires (`delete_net_label` is
-destructive and never disconnects pins). `parts.define` creates or updates a project part (`project.` ID
+destructive and never disconnects pins). Schematics can have several sheets:
+the `add_sheet`, `rename_sheet`, `move_to_sheet` and `delete_sheet` (destructive)
+operations manage them, and `schematic.draw_wire`/`schematic.place_net_label`
+take an optional `sheet` (ID or name) for free-ended wires and point labels.
+Nets are project-wide, so equal labels on different sheets connect.
+`parts.define` creates or updates a project part (`project.` ID
 prefix): `generic` parts are boxes ignored by simulation, while parts of a
 built-in kind must keep that kind's pin numbers and parameters and simulate like
-it. Redefining a placed part updates its instances in the same revision;
+it. An optional `symbol` draws the part (`line`/`rect`/`circle`/`text` shapes in
+mm) and must place every pin exactly once; without it the kind's built-in symbol
+is used. Redefining a placed part updates its instances in the same revision;
 `delete_part` (destructive) fails with `PART_IN_USE` while instances exist.
 `project.undo`/`project.redo` restore earlier document states as new revisions,
 so they also need `expectedRevision`; `project.get_history` reports what can be
@@ -104,7 +120,8 @@ deployment review.
 
 ## Mutations
 
-Implemented safeguards: typed all-or-nothing change sets with preview, expected
+Implemented safeguards: typed all-or-nothing change sets with preview, preview-bound approval
+tokens for destructive (or, by policy, all) change sets, expected
 revision checks (optimistic concurrency shared with the desktop), policy-gated
 tool registration, destructive-operation flags, server-side authorization (the
 reader token cannot apply), and operational audit logging of caller role,
@@ -113,8 +130,7 @@ project, revision and outcome.
 Every revision's document is stored, so `project.undo`/`project.redo` revert
 any MCP edit as a new revision.
 
-Still open: approvals bound to a specific preview (today a client decides whether
-to ask the user, guided by tool annotations), persisted change events,
+Still open: persisted change events,
 per-user identities, and an independent MCP client acceptance journey on Windows
 and Linux. Cancellation/progress, resources, prompts and Streamable HTTP are not
 implemented.

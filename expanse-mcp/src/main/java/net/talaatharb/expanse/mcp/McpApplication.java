@@ -31,9 +31,10 @@ public class McpApplication {
     @Bean(destroyMethod = "closeGracefully")
     McpSyncServer mcpServer(WorkbenchClient api, ObjectMapper mapper,
                             @Value("${expanse.mcp.allow-mutations:true}") boolean allowMutations,
-                            @Value("${expanse.mcp.allow-destructive:false}") boolean allowDestructive) {
+                            @Value("${expanse.mcp.allow-destructive:false}") boolean allowDestructive,
+                            @Value("${expanse.mcp.require-preview:false}") boolean requirePreview) {
         var transport = new StdioServerTransportProvider(new JacksonMcpJsonMapper(mapper));
-        var policy = new McpPolicy(allowMutations, allowDestructive);
+        var policy = new McpPolicy(allowMutations, allowDestructive, requirePreview);
         return McpServer.sync(transport).serverInfo("expanse-design", "0.2.0")
                 .instructions("Expanse Design EDA workbench. Inspect with project.*, schematic.*, pcb.*, assembly.* "
                         + "and simulation.run. Every edit needs the current expectedRevision; prefer "

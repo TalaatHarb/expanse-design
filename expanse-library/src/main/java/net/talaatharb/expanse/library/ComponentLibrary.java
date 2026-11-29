@@ -53,6 +53,10 @@ public final class ComponentLibrary {
             new Definition("builtin.diode", "1.0", "Diode (small signal, DO-35)", "diode", twoPin("A", "K"),
                     List.of(numeric("saturationCurrent", "A", "2.5n"), numeric("emissionCoefficient", "", "1.75")),
                     axial("D_DO-35_P7.62mm", 7.62), new Body("axial", 4, 1.9, 1.9, "#c0392b")),
+            new Definition("builtin.zener", "1.0", "Zener diode (DO-35)", "zener", twoPin("A", "K"),
+                    List.of(numeric("zenerVoltage", "V", "5.1"), numeric("saturationCurrent", "A", "2.5n"),
+                            numeric("emissionCoefficient", "", "1.75")),
+                    axial("D_DO-35_P7.62mm", 7.62), new Body("axial", 4, 1.9, 1.9, "#d35400")),
             new Definition("builtin.led", "1.0", "LED (5 mm)", "led", twoPin("A", "K"),
                     List.of(new ParameterDefinition("color", "", "red", LED_COLORS),
                             numeric("forwardVoltage", "V", "2"), numeric("emissionCoefficient", "", "2")),
@@ -94,6 +98,10 @@ public final class ComponentLibrary {
             dip14("builtin.74hc107", "74HC107 dual JK flip-flop (clear, negative edge)", "logic-74hc107",
                     List.of("1J", "1QN", "1Q", "1K", "2Q", "2QN", "GND", "2J", "2CLK", "2CLR", "2K", "1CLK", "1CLR",
                             "VCC")),
+            dip14("builtin.74hc02", "74HC02 quad 2-input NOR", "logic-74hc02",
+                    List.of("1Y", "1A", "1B", "2Y", "2A", "2B", "GND", "3A", "3B", "3Y", "4A", "4B", "4Y", "VCC")),
+            dip14("builtin.74hc14", "74HC14 hex Schmitt-trigger inverter", "logic-74hc14",
+                    List.of("1A", "1Y", "2A", "2Y", "3A", "3Y", "GND", "4Y", "4A", "5Y", "5A", "6Y", "6A", "VCC")),
             dip("builtin.timer-555", "1.0", "555 timer (DIP-8)", "timer-555",
                     List.of("GND", "TRIG", "OUT", "RESET", "CTRL", "THR", "DIS", "VCC"),
                     Set.of("GND", "TRIG", "OUT", "RESET", "THR", "VCC"), List.of()),
@@ -112,7 +120,12 @@ public final class ComponentLibrary {
                     twoPin("IN", "OUT"), List.of(), VIRTUAL, NO_BODY),
             new Definition("builtin.probe-logic", "1.0", "Logic probe", "probe-logic",
                     List.of(new PinDefinition("1", "IN", true)), List.of(numeric("thresholdVoltage", "V", "2.5")),
-                    VIRTUAL, NO_BODY));
+                    VIRTUAL, NO_BODY),
+            to220("builtin.regulator-7805", "78xx positive regulator (TO-220, 7805)", "regulator-78xx",
+                    List.of("IN", "GND", "OUT"), List.of(numeric("outputVoltage", "V", "5"),
+                            numeric("dropoutVoltage", "V", "2"))),
+            to220("builtin.regulator-lm317", "LM317 adjustable regulator (TO-220)", "regulator-lm317",
+                    List.of("ADJ", "OUT", "IN"), List.of(numeric("dropoutVoltage", "V", "1.5"))));
 
     public List<Definition> all() {
         return definitions;
@@ -220,6 +233,20 @@ public final class ComponentLibrary {
         return new Definition(id, version, name, kind, pins, parameters,
                 new Footprint("DIP-" + count + "_W7.62mm", pads, 10.2, Math.round((length + 1.82) * 100) / 100.0),
                 new Body("box", 6.35, Math.round((length + 1.22) * 100) / 100.0, 3.3, "#1c1c1c"));
+    }
+
+    /** Vertical TO-220 with three inline pads at 2.54 mm pitch. */
+    private static Definition to220(String id, String name, String kind, List<String> pinNames,
+                                    List<ParameterDefinition> parameters) {
+        List<PinDefinition> pins = new java.util.ArrayList<>();
+        List<Pad> pads = new java.util.ArrayList<>();
+        for (int i = 0; i < pinNames.size(); i++) {
+            String number = String.valueOf(i + 1);
+            pins.add(new PinDefinition(number, pinNames.get(i), true));
+            pads.add(new Pad(number, (i - 1) * 2.54, 0, 1.9, 1.9, 1.0));
+        }
+        return new Definition(id, "1.0", name, kind, pins, parameters,
+                new Footprint("TO-220-3_Vertical", pads, 10.5, 5), new Body("box", 10, 4.5, 15, "#2b2b2b"));
     }
 
     private static Definition transistor(String id, String name, String kind, List<PinDefinition> pins,

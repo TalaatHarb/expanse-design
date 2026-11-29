@@ -8,7 +8,11 @@ import javafx.scene.shape.ArcType;
 import javafx.scene.text.Font;
 import javafx.scene.text.TextAlignment;
 import net.talaatharb.expanse.dto.ApiModels.ComponentView;
+import net.talaatharb.expanse.dto.ApiModels.PartSpec;
 import net.talaatharb.expanse.dto.ApiModels.PinView;
+import net.talaatharb.expanse.dto.ApiModels.SymbolPinSpec;
+import net.talaatharb.expanse.dto.ApiModels.SymbolShapeSpec;
+import net.talaatharb.expanse.dto.ApiModels.SymbolSpec;
 
 /**
  * Schematic symbol geometry and drawing. Coordinates are millimetres with Y down; a rotation of 90 maps a local
@@ -31,6 +35,11 @@ final class Symbols {
             Map.entry("probe-logic", Map.of("1", new double[]{0, LEAD})),
             Map.entry("diode", twoPinHorizontal()),
             Map.entry("led", twoPinHorizontal()),
+            Map.entry("zener", twoPinHorizontal()),
+            Map.entry("regulator-78xx", Map.of("1", new double[]{-LEAD, 0}, "2", new double[]{0, LEAD},
+                    "3", new double[]{LEAD, 0})),
+            Map.entry("regulator-lm317", Map.of("3", new double[]{-LEAD, 0}, "1", new double[]{0, LEAD},
+                    "2", new double[]{LEAD, 0})),
             Map.entry("opamp", Map.of("2", new double[]{-LEAD, -GRID}, "3", new double[]{-LEAD, GRID},
                     "6", new double[]{LEAD, 0}, "7", new double[]{0, -LEAD}, "4", new double[]{0, LEAD})),
             Map.entry("voltage-source", Map.of("1", new double[]{0, -LEAD}, "2", new double[]{0, LEAD})),
@@ -53,12 +62,72 @@ final class Symbols {
     private Symbols() {
     }
 
+    /** Drawn symbols of the open project's parts by definition ID (FX thread). */
+    private static Map<String, SymbolSpec> custom = Map.of();
+
+    static void useParts(List<PartSpec> parts) {
+        var symbols = new java.util.HashMap<String, SymbolSpec>();
+        if (parts != null) {
+            parts.stream().filter(p -> p.symbol() != null).forEach(p -> symbols.put(p.id(), p.symbol()));
+        }
+        custom = Map.copyOf(symbols);
+    }
+
+    static SymbolSpec custom(String definitionId) {
+        return definitionId == null ? null : custom.get(definitionId);
+    }
+
+    /** Half extents of a drawn symbol (its elements and pins) with a small margin. */
+    static double[] extents(SymbolSpec symbol) {
+        double x = 1;
+        double y = 1;
+        for (SymbolShapeSpec s : symbol.shapes()) {
+            if (s.type().equals("circle")) {
+                double r = Math.hypot(s.x2() - s.x1(), s.y2() - s.y1());
+                x = Math.max(x, Math.abs(s.x1()) + r);
+                y = Math.max(y, Math.abs(s.y1()) + r);
+            } else {
+                x = Math.max(x, Math.max(Math.abs(s.x1()), s.type().equals("text") ? 0 : Math.abs(s.x2())));
+                y = Math.max(y, Math.max(Math.abs(s.y1()), s.type().equals("text") ? 0 : Math.abs(s.y2())));
+            }
+        }
+        for (SymbolPinSpec p : symbol.pins()) {
+            x = Math.max(x, Math.abs(p.xMm()));
+            y = Math.max(y, Math.abs(p.yMm()));
+        }
+        return new double[]{x + 0.5, y + 0.5};
+    }
+
+    /** Draws a custom symbol's elements in local millimetres. */
+    static void drawSymbol(GraphicsContext g, SymbolSpec symbol) {
+        g.setLineWidth(0.25);
+        g.setFont(Font.font(1.3));
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setTextBaseline(VPos.CENTER);
+        for (SymbolShapeSpec s : symbol.shapes()) {
+            switch (s.type()) {
+                case "line" -> g.strokeLine(s.x1(), s.y1(), s.x2(), s.y2());
+                case "rect" -> g.strokeRect(Math.min(s.x1(), s.x2()), Math.min(s.y1(), s.y2()),
+                        Math.abs(s.x2() - s.x1()), Math.abs(s.y2() - s.y1()));
+                case "circle" -> {
+                    double r = Math.hypot(s.x2() - s.x1(), s.y2() - s.y1());
+                    g.strokeOval(s.x1() - r, s.y1() - r, 2 * r, 2 * r);
+                }
+                case "text" -> g.fillText(s.text(), s.x1(), s.y1());
+                default -> {
+                }
+            }
+        }
+    }
+
     private static final Map<String, javafx.scene.image.Image> THUMBNAILS = new java.util.HashMap<>();
 
     /** A small picture of the definition's symbol for the palette, cached per definition version (FX thread). */
     static javafx.scene.image.Image thumbnail(net.talaatharb.expanse.dto.ApiModels.DefinitionView definition) {
+        SymbolSpec drawn = custom(definition.id());
         return THUMBNAILS.computeIfAbsent(definition.id() + "@" + definition.version() + "#"
-                + definition.pins().size(), key -> drawThumbnail(definition));
+                + definition.pins().size() + (drawn == null ? "" : "~" + drawn.hashCode()),
+                key -> drawThumbnail(definition));
     }
 
     private static javafx.scene.image.Image drawThumbnail(net.talaatharb.expanse.dto.ApiModels.DefinitionView d) {
@@ -168,15 +237,22 @@ final class Symbols {
 
     /** Absolute schematic position of a pin in mm. */
     static double[] pin(ComponentView component, PinView pin) {
-        double[] local = localPin(component.kind(), component.pins(), pin);
+        SymbolSpec drawn = custom(component.definitionId());
+        double[] local = drawn == null ? null : drawn.pins().stream().filter(p -> p.number().equals(pin.number()))
+                .findFirst().map(p -> new double[]{p.xMm(), p.yMm()}).orElse(null);
+        if (local == null) {
+            local = localPin(component.kind(), component.pins(), pin);
+        }
         double[] rotated = rotate(local[0], local[1], component.rotation());
         return new double[]{component.xMm() + rotated[0], component.yMm() + rotated[1]};
     }
 
     /** Half extents of the symbol body in mm after rotation, used for hit testing. */
     static double[] halfExtents(ComponentView component) {
-        double[] local = switch (component.kind()) {
-            case "resistor", "capacitor", "inductor", "switch", "diode", "led", "push-button" -> new double[]{LEAD, 2.5};
+        SymbolSpec drawn = custom(component.definitionId());
+        double[] local = drawn != null ? extents(drawn) : switch (component.kind()) {
+            case "resistor", "capacitor", "inductor", "switch", "diode", "zener", "led", "push-button" ->
+                    new double[]{LEAD, 2.5};
             case "buzzer", "probe-current" -> new double[]{LEAD, 2.6};
             case "probe-voltage", "probe-logic" -> new double[]{GRID, LEAD};
             case "opamp" -> new double[]{LEAD, LEAD};
@@ -206,7 +282,7 @@ final class Symbols {
             case "switch", "push-button" -> "SW";
             case "buzzer" -> "BZ";
             case "probe-voltage", "probe-current", "probe-logic" -> "P";
-            case "diode", "led" -> "D";
+            case "diode", "zener", "led" -> "D";
             case "npn", "pnp" -> "Q";
             case "nmos", "pmos" -> "M";
             case "logic-input" -> "IN";
@@ -226,6 +302,13 @@ final class Symbols {
         if (component.kind().startsWith("logic-") && !component.kind().equals("logic-input")
                 && !component.kind().equals("logic-clock")) {
             return component.kind().substring("logic-".length()).toUpperCase(java.util.Locale.ROOT);
+        }
+        if (component.kind().equals("regulator-lm317")) {
+            return "LM317";
+        }
+        if (component.kind().equals("regulator-78xx")) {
+            String volts = component.properties().getOrDefault("outputVoltage", "5");
+            return volts.matches("\\d{1,2}") ? "78" + (volts.length() == 1 ? "0" : "") + volts : "78xx " + volts + "V";
         }
         if (component.kind().equals("led")) {
             return component.properties().getOrDefault("color", "red");
@@ -252,6 +335,11 @@ final class Symbols {
      * graphics context. Pins are drawn by the caller.
      */
     static void drawBody(GraphicsContext g, ComponentView component) {
+        SymbolSpec drawn = custom(component.definitionId());
+        if (drawn != null) {
+            drawSymbol(g, drawn);
+            return;
+        }
         g.setLineWidth(0.25);
         switch (component.kind()) {
             case "resistor" -> {
@@ -319,6 +407,28 @@ final class Symbols {
                 g.setTextAlign(TextAlignment.CENTER);
                 g.setTextBaseline(VPos.CENTER);
                 g.fillText(component.kind().equals("probe-voltage") ? "V" : "L", 0, -2.4);
+            }
+            case "regulator-78xx", "regulator-lm317" -> {
+                boolean fixed = component.kind().equals("regulator-78xx");
+                g.strokeRect(-3.4, -2.4, 6.8, 4.8);
+                lead(g, -LEAD, 0, -3.4, 0);
+                lead(g, 3.4, 0, LEAD, 0);
+                lead(g, 0, 2.4, 0, LEAD);
+                g.setFont(Font.font(1.1));
+                g.setTextBaseline(VPos.CENTER);
+                g.setTextAlign(TextAlignment.LEFT);
+                g.fillText("IN", -3.1, -0.2);
+                g.setTextAlign(TextAlignment.RIGHT);
+                g.fillText("OUT", 3.1, -0.2);
+                g.setTextAlign(TextAlignment.CENTER);
+                g.fillText(fixed ? "GND" : "ADJ", 0, 1.6);
+            }
+            case "zener" -> {
+                lead(g, -LEAD, 0, -1.2, 0);
+                lead(g, 1.2, 0, LEAD, 0);
+                g.strokePolygon(new double[]{-1.2, -1.2, 1.2}, new double[]{-1.4, 1.4, 0}, 3);
+                g.setLineWidth(0.35);
+                g.strokePolyline(new double[]{0.6, 1.2, 1.2, 1.8}, new double[]{-1.8, -1.4, 1.4, 1.8}, 4);
             }
             case "diode", "led" -> {
                 lead(g, -LEAD, 0, -1.2, 0);
@@ -465,7 +575,11 @@ final class Symbols {
      * top, one grid step apart so every pin stays on the grid.
      */
     static double[] genericPin(List<PinView> pins, int index) {
-        int left = (pins.size() + 1) / 2;
+        return genericPin(pins.size(), index);
+    }
+
+    static double[] genericPin(int count, int index) {
+        int left = (count + 1) / 2;
         boolean onLeft = index < left;
         int row = onLeft ? index : index - left;
         return new double[]{onLeft ? -3 * GRID : 3 * GRID, (row - (left - 1) / 2) * GRID};

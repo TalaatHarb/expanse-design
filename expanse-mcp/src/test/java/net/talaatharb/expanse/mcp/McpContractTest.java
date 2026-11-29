@@ -132,7 +132,7 @@ class McpContractTest {
                 Map.of("id", "sensor", "name", "Sensor", "pins", List.of(Map.of("number", "1", "name", "OUT",
                         "required", true)))));
         verify(api).applyChanges(id, new ChangeSet(6, List.of(new DefinePartOp(new PartSpec("sensor", null, "Sensor",
-                null, List.of(new PinSpec("1", "OUT", true)), null, null, null, 0, 0, null)))));
+                null, List.of(new PinSpec("1", "OUT", true)), null, null, null, 0, 0, null, null)))));
         call(mapper, tools, "pcb.add_zone", Map.of("projectId", id.toString(), "expectedRevision", 7, "net", "GND",
                 "outline", List.of(Map.of("xMm", 0, "yMm", 0), Map.of("xMm", 10, "yMm", 0),
                         Map.of("xMm", 10, "yMm", 10))));
@@ -158,6 +158,44 @@ class McpContractTest {
         var full = byName(new WorkbenchTools(api, mapper, McpPolicy.full()).specifications());
         assertThat(full).containsKeys("project.delete", "schematic.delete_component");
         assertThat(full.get("project.delete").tool().annotations().destructiveHint()).isTrue();
+    }
+
+    @Test
+    void destructiveAndRequiredPreviewEditsNeedAMatchingPreviewToken() throws Exception {
+        var mapper = JsonMapper.builder().build();
+        var api = mock(WorkbenchApi.class);
+        UUID id = UUID.fromString("00000000-0000-0000-0000-000000000003");
+        var result = new ChangeResult(id, 4, 5, true, List.of("Deleted C1"), List.of(), List.of(), null);
+        when(api.previewChanges(eq(id), any())).thenReturn(result);
+        when(api.applyChanges(eq(id), any())).thenReturn(result);
+        var tools = byName(new WorkbenchTools(api, mapper, McpPolicy.full()).specifications());
+        var deletion = mapper.readValue("[{\"op\":\"delete_component\",\"component\":\"C1\"}]", List.class);
+        Map<String, Object> request = Map.of("projectId", id.toString(), "expectedRevision", 4, "operations", deletion);
+
+        assertThat(call(mapper, tools, "project.apply_changes", request).path("code").asText())
+                .isEqualTo("POLICY_DENIED");
+        String token = call(mapper, tools, "project.preview_changes", request).path("data").path("previewToken")
+                .asText();
+        assertThat(token).isNotBlank();
+        var stale = new java.util.HashMap<>(request);
+        stale.put("expectedRevision", 5);
+        stale.put("previewToken", token);
+        assertThat(call(mapper, tools, "project.apply_changes", stale).path("code").asText())
+                .isEqualTo("POLICY_DENIED");
+        var approved = new java.util.HashMap<>(request);
+        approved.put("previewToken", token);
+        assertThat(call(mapper, tools, "project.apply_changes", approved).path("data").path("revision").asLong())
+                .isEqualTo(5);
+        verify(api).applyChanges(eq(id), any());
+
+        var strict = byName(new WorkbenchTools(api, mapper, new McpPolicy(true, false, true)).specifications());
+        var move = mapper.readValue("[{\"op\":\"move_component\",\"component\":\"R1\",\"xMm\":1,\"yMm\":2}]",
+                List.class);
+        Map<String, Object> moveRequest = Map.of("projectId", id.toString(), "expectedRevision", 4, "operations", move);
+        assertThat(call(mapper, strict, "project.apply_changes", moveRequest).path("code").asText())
+                .isEqualTo("POLICY_DENIED");
+        assertThat(call(mapper, tools, "project.apply_changes", moveRequest).path("data").path("applied").asBoolean())
+                .isTrue();
     }
 
     @Test
@@ -257,7 +295,7 @@ class McpContractTest {
         var schema = WorkbenchTools.operationsSchema();
         @SuppressWarnings("unchecked")
         var variants = (List<Map<String, Object>>) ((Map<String, Object>) schema.get("items")).get("oneOf");
-        assertThat(variants).hasSize(31);
+        assertThat(variants).hasSize(35);
         var place = variants.stream().filter(v -> ((Map<?, ?>) v.get("properties")).get("op")
                 .equals(Map.of("const", "place_component"))).findFirst().orElseThrow();
         assertThat((List<Object>) place.get("required"))

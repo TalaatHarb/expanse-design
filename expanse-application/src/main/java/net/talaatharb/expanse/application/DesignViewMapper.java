@@ -47,6 +47,20 @@ public interface DesignViewMapper {
     @Mapping(target = "point", source = "at")
     NetLabelView label(NetLabel label);
 
+    /** A net whose wires and labels carry their resolved sheet. */
+    default NetView net(Project project, Net net) {
+        return new NetView(net.id(), net.name(), net.pinIds(),
+                net.wires().stream().map(w -> {
+                    var view = wire(w);
+                    return new WireView(view.id(), view.fromPinId(), view.toPinId(), view.points(),
+                            project.sheetOf(w));
+                }).toList(),
+                net.labels().stream().map(l -> {
+                    var view = label(l);
+                    return new NetLabelView(view.id(), view.pinId(), view.point(), project.sheetOf(l));
+                }).toList());
+    }
+
     TraceView trace(Trace trace);
 
     ViaView via(Via via);
@@ -62,6 +76,12 @@ public interface DesignViewMapper {
     PadSpec pad(Pad pad);
 
     BodySpec body(Body body);
+
+    SymbolSpec symbol(net.talaatharb.expanse.domain.Design.Symbol symbol);
+
+    SymbolShapeSpec symbolShape(net.talaatharb.expanse.domain.Design.SymbolShape shape);
+
+    SymbolPinSpec symbolPin(net.talaatharb.expanse.domain.Design.SymbolPin pin);
 
     SolidView solid(AssemblyBuilder.Solid solid);
 
@@ -146,7 +166,7 @@ public interface DesignViewMapper {
         return new Snapshot(project.id(), project.name(), project.revision(),
                 project.sheets().stream().map(this::sheet).toList(),
                 project.components().stream().map(this::component).toList(),
-                project.nets().stream().map(this::net).toList(),
+                project.nets().stream().map(n -> net(project, n)).toList(),
                 new BoardView(board.widthMm(), board.heightMm(), board.thicknessMm(), board.clearanceMm(),
                         board.placements().stream().map(p -> placement(project, p)).toList(),
                         board.traces().stream().map(this::trace).toList(),

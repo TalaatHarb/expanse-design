@@ -123,6 +123,60 @@ class ProjectSessionTest {
     }
 
     @Test
+    void autosaveWritesDirtyRevisionsOnceAndSavingDiscardsTheCopy() throws Exception {
+        var store = new Autosave(directory.resolve("autosave"));
+        var autosaving = new ProjectSession(api, store);
+        when(api.create(any())).thenReturn(snapshot(id, 0));
+        when(api.applyChanges(eq(id), any())).thenReturn(applied(1));
+        when(api.exportProject(id)).thenReturn(new Document(document(id, 1)));
+
+        autosaving.create("Circuit");
+        assertThat(autosaving.autosave()).as("nothing to protect yet").isFalse();
+        autosaving.apply(List.of(new SyncBoardOp()));
+        assertThat(autosaving.autosave()).isTrue();
+        assertThat(autosaving.autosave()).as("same revision").isFalse();
+        assertThat(store.pending()).singleElement().satisfies(entry -> {
+            assertThat(entry.projectId()).isEqualTo(id);
+            assertThat(entry.name()).isEqualTo("Circuit");
+            assertThat(entry.revision()).isEqualTo(1);
+            assertThat(entry.originalFile()).isNull();
+            assertThat(Files.readString(entry.document())).isEqualTo(document(id, 1));
+        });
+
+        autosaving.saveAs(directory.resolve("circuit.json"));
+        assertThat(store.pending()).isEmpty();
+    }
+
+    @Test
+    void recoveryPrefersTheNewerCopyAndReattachesTheOriginalFile() throws Exception {
+        var store = new Autosave(directory.resolve("autosave"));
+        var recovering = new ProjectSession(api, store);
+        Path original = directory.resolve("board.json");
+        store.write(id, "Bo\u00e4rd", 4, original, document(id, 4));
+        var entry = store.pending().getFirst();
+        assertThat(entry.name()).isEqualTo("Bo\u00e4rd");
+        assertThat(entry.originalFile()).isEqualTo(original.toAbsolutePath());
+
+        when(api.project(id)).thenReturn(snapshot(id, 2));
+        when(api.replaceDocument(eq(id), any())).thenReturn(snapshot(id, 3));
+        recovering.recover(entry);
+        verify(api).replaceDocument(id, new ReplaceDocument(2, document(id, 4)));
+        assertThat(recovering.file()).isEqualTo(original.toAbsolutePath());
+        assertThat(recovering.dirty()).isTrue();
+
+        when(api.project(id)).thenReturn(snapshot(id, 9));
+        assertThat(recovering.recover(entry).revision()).as("server copy is newer").isEqualTo(9);
+        verify(api, times(1)).replaceDocument(any(), any());
+
+        when(api.project(id)).thenThrow(new ConnectorException(404, new ApiError("NOT_FOUND", "gone", null)));
+        when(api.importProject(any())).thenReturn(snapshot(id, 4));
+        assertThat(recovering.recover(entry).revision()).as("server lost the project").isEqualTo(4);
+
+        recovering.close();
+        assertThat(store.pending()).isEmpty();
+    }
+
+    @Test
     void inspectRejectsFilesThatAreNotProjects() throws Exception {
         Path notJson = Files.writeString(directory.resolve("a.json"), "not json");
         Path noId = Files.writeString(directory.resolve("b.json"), "{\"name\":\"x\"}");

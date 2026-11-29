@@ -70,6 +70,12 @@ public final class FootprintLegend {
             default -> {
             }
         }
+        if (footprint.name().startsWith("TO-220")) {
+            double x = cw - 0.15;
+            double y = ch - 0.15;
+            marks.add(rect(-x, -y, x, y));
+            marks.add(List.of(new Point(-x, y - 0.8), new Point(x, y - 0.8)));
+        }
         if (toThreeLegs) {
             double r = Math.min(2.25, Math.min(cw, ch));
             double flat = -0.65 * r;
@@ -137,7 +143,7 @@ public final class FootprintLegend {
         if (rightEdge > centre + half + 0.2) {
             marks.add(List.of(new Point(centre + half, 0), new Point(rightEdge, 0)));
         }
-        if (kind.equals("diode")) {
+        if (kind.equals("diode") || kind.equals("zener")) {
             double sign = pads.stream().filter(p -> p.number().equals("2")).findFirst()
                     .map(p -> Math.signum(p.xMm() - centre)).orElse(1.0);
             for (double offset : new double[]{0.45, 0.7}) {
