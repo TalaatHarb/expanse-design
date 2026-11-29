@@ -22,7 +22,7 @@ import net.talaatharb.expanse.pcb.ZoneFiller.ZoneFill;
 
 /**
  * Manufacturing outputs: Gerber RS-274X (X2 attributes) copper, solder mask, silkscreen and outline layers, an
- * Excellon drill file, a bill of materials and a pick-and-place file. Coordinates are board millimetres with the
+ * Excellon drill file, a bill of materials, a pick-and-place file, an IPC-D-356A test netlist and a Gerber job file. Coordinates are board millimetres with the
  * origin at the lower-left corner of the outline and Y up; rotations are counter-clockwise degrees.
  */
 public final class FabricationExporter {
@@ -49,10 +49,12 @@ public final class FabricationExporter {
         files.add(new FabricationFile(base + ".drl", "text/plain", drill(project, pads)));
         files.add(new FabricationFile(base + "-BOM.csv", "text/csv", bom(project)));
         files.add(new FabricationFile(base + "-positions.csv", "text/csv", positions(project)));
+        files.add(new FabricationFile(base + "-netlist.ipc", "text/plain", IpcD356Writer.write(project)));
+        files.add(new FabricationFile(base + "-job.gbrjob", "application/json", GerberJobWriter.write(project, files)));
         return files;
     }
 
-    static String baseName(String name) {
+    public static String baseName(String name) {
         String cleaned = name.replaceAll("[^A-Za-z0-9._-]+", "_").replaceAll("^[._]+|_+$", "");
         return cleaned.isEmpty() ? "board" : cleaned.length() > 60 ? cleaned.substring(0, 60) : cleaned;
     }
@@ -107,8 +109,8 @@ public final class FabricationExporter {
     }
 
     /**
-     * Silkscreen legend of one side: footprints (all mounted on top) contribute their courtyard outline and reference
-     * designator; board texts are plotted with the stroke font, mirrored on the bottom side.
+     * Silkscreen legend of one side: footprints (all mounted on top) contribute their {@link FootprintLegend} graphics
+     * and reference designator; board texts are plotted with the stroke font, mirrored on the bottom side.
      */
     private static String silk(Project project, String side, String function) {
         Gerber g = new Gerber(project, function, "Positive");
@@ -118,8 +120,7 @@ public final class FabricationExporter {
                 Component component = project.component(placement.componentId());
                 Rect r = PcbGeometry.courtyard(component, placement);
                 if (r.width() > 0 && r.height() > 0) {
-                    g.box(r.centerX() - r.width() / 2, r.centerY() - r.height() / 2, r.centerX() + r.width() / 2,
-                            r.centerY() + r.height() / 2);
+                    plot(g, FootprintLegend.strokes(component, placement), SILK_WIDTH_MM);
                     plot(g, StrokeFont.strokes(component.reference(), r.centerX(),
                             r.centerY() + r.height() / 2 + REFERENCE_HEIGHT_MM * 0.8, REFERENCE_HEIGHT_MM, 0, false),
                             StrokeFont.strokeWidth(REFERENCE_HEIGHT_MM));

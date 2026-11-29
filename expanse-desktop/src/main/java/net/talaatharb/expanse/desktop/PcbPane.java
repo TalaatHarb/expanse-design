@@ -158,6 +158,7 @@ final class PcbPane {
                 flip, moveNet, deleteTrace, deleteAllTraces, rotate, fit, new Separator(Orientation.VERTICAL),
                 artwork);
         toolbar.setPadding(new Insets(4));
+        toolbar.getStyleClass().add("workbench-toolbar");
 
         canvas.setId("pcb-canvas");
         var holder = new Pane(canvas);
@@ -962,9 +963,28 @@ final class PcbPane {
             }
             double[] half = half(p);
             boolean isSelected = p.componentId().equals(selected) || highlighted.contains(p.componentId());
-            g.setStroke(isSelected ? Color.web("#4fc3f7") : Color.web("#c0c0c0"));
-            g.setLineWidth(isSelected ? 2 : 1);
-            g.strokeRect(sx(x - half[0]), sy(y + half[1]), half[0] * 2 * scale, half[1] * 2 * scale);
+            if (showTopSilk.isSelected() && p.legend() != null && !p.legend().isEmpty()) {
+                // silkscreen legend (courtyard first, then body graphics), shifted while the part is dragged
+                double dx = x - p.xMm();
+                double dy = y - p.yMm();
+                g.setStroke(isSelected ? Color.web("#4fc3f7") : Color.web("#f2f2f2"));
+                g.setLineWidth(isSelected ? 2 : Math.max(1, 0.15 * scale));
+                g.setLineCap(StrokeLineCap.ROUND);
+                for (List<PointView> stroke : p.legend()) {
+                    double[] xs = new double[stroke.size()];
+                    double[] ys = new double[stroke.size()];
+                    for (int i = 0; i < xs.length; i++) {
+                        xs[i] = sx(stroke.get(i).xMm() + dx);
+                        ys[i] = sy(stroke.get(i).yMm() + dy);
+                    }
+                    g.strokePolyline(xs, ys, xs.length);
+                }
+                g.setLineCap(StrokeLineCap.SQUARE);
+            } else {
+                g.setStroke(isSelected ? Color.web("#4fc3f7") : Color.web("#c0c0c0"));
+                g.setLineWidth(isSelected ? 2 : 1);
+                g.strokeRect(sx(x - half[0]), sy(y + half[1]), half[0] * 2 * scale, half[1] * 2 * scale);
+            }
             if (showTopSilk.isSelected()) {
                 g.setFill(Color.web("#eeeeee"));
                 g.fillText(p.reference(), sx(x), sy(y + half[1]) - 2);

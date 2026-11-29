@@ -1,0 +1,84 @@
+/* Light polish on top of Modena: one accent colour, quiet chrome and consistently sized icons. */
+.root {
+    -fx-accent: #1e88e5;
+    -fx-focus-color: #1e88e5;
+    -fx-faint-focus-color: #1e88e522;
+    -fx-default-button: #bbdefb;
+}
+
+.expanse-icon {
+    -fx-icon-size: 16;
+    -fx-icon-color: #37474f;
+}
+
+.menu-item .expanse-icon {
+    -fx-icon-color: #455a64;
+}
+
+.menu-item:focused .expanse-icon {
+    -fx-icon-color: white;
+}
+
+.tab .expanse-icon {
+    -fx-icon-color: #607d8b;
+}
+
+.tab:selected .expanse-icon {
+    -fx-icon-color: #1e88e5;
+}
+
+.toggle-button:selected .expanse-icon {
+    -fx-icon-color: #0d47a1;
+}
+
+.button:default .expanse-icon {
+    -fx-icon-color: #0d47a1;
+}
+
+.menu-bar {
+    -fx-background-color: linear-gradient(to bottom, #fbfcfd, #eef1f4);
+    -fx-border-color: transparent transparent #d5dbe0 transparent;
+}
+
+.workbench-toolbar {
+    -fx-background-color: linear-gradient(to bottom, #f9fafb, #eef1f4);
+    -fx-border-color: transparent transparent #d5dbe0 transparent;
+}
+
+.side-panel {
+    -fx-background-color: #f7f9fa;
+}
+
+.status-bar {
+    -fx-background-color: #eef1f4;
+    -fx-border-color: #d5dbe0 transparent transparent transparent;
+}
+
+.status-bar .label {
+    -fx-text-fill: #37474f;
+}
+
+.tab-pane > .tab-header-area > .tab-header-background {
+    -fx-background-color: #e3e8ec;
+}
+
+.tab-pane > .tab-header-area > .headers-region > .tab {
+    -fx-background-insets: 0 1 0 0;
+    -fx-background-radius: 6 6 0 0;
+    -fx-padding: 3 10 3 8;
+}
+
+.tab-pane > .tab-header-area > .headers-region > .tab:selected {
+    -fx-background-color: white;
+}
+
+.list-cell:filled:hover:not(:selected) {
+    -fx-background-color: #e3f2fd;
+}
+
+.tooltip {
+    -fx-background-color: #263238;
+    -fx-text-fill: #eceff1;
+    -fx-font-size: 12px;
+    -fx-background-radius: 4;
+}

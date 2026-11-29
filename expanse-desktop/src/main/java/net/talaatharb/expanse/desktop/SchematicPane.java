@@ -205,6 +205,7 @@ final class SchematicPane {
                 fit, validate, image, new Separator(Orientation.VERTICAL), liveRun, livePause, liveStep, liveSpeed,
                 new Separator(Orientation.VERTICAL), hint);
         toolbar.setPadding(new Insets(4));
+        toolbar.getStyleClass().add("workbench-toolbar");
         // The hint gives way first so tool buttons never truncate to "..."
         toolbar.getChildren().forEach(n -> {
             if (n instanceof javafx.scene.layout.Region region && n != hint) {
@@ -218,6 +219,7 @@ final class SchematicPane {
             protected void updateItem(DefinitionView item, boolean empty) {
                 super.updateItem(item, empty);
                 setText(empty || item == null ? null : item.name());
+                setGraphic(empty || item == null ? null : new javafx.scene.image.ImageView(Symbols.thumbnail(item)));
                 setTooltip(empty || item == null ? null : new Tooltip(item.id() + " v" + item.version()
                         + (item.pcbReady() ? "" : " (schematic only, no footprint)")));
             }
@@ -232,7 +234,7 @@ final class SchematicPane {
                 placeTool.setSelected(true);
             }
         });
-        palette.setPrefWidth(190);
+        palette.setPrefWidth(240);
         var newPart = new Button("Part editor...");
         newPart.setTooltip(new Tooltip("Create or edit project parts (custom symbols, footprints and 3D bodies)"));
         newPart.setMaxWidth(Double.MAX_VALUE);

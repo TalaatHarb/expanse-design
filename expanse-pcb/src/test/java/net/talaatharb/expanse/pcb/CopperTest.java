@@ -159,7 +159,8 @@ class CopperTest {
         assertThat(files).extracting(FabricationExporter.FabricationFile::name).containsExactly(
                 "Copper_Demo-F_Cu.gbr", "Copper_Demo-B_Cu.gbr", "Copper_Demo-F_Mask.gbr", "Copper_Demo-B_Mask.gbr",
                 "Copper_Demo-F_SilkS.gbr", "Copper_Demo-B_SilkS.gbr", "Copper_Demo-Edge_Cuts.gbr",
-                "Copper_Demo.drl", "Copper_Demo-BOM.csv", "Copper_Demo-positions.csv");
+                "Copper_Demo.drl", "Copper_Demo-BOM.csv", "Copper_Demo-positions.csv", "Copper_Demo-netlist.ipc",
+                "Copper_Demo-job.gbrjob");
         Map<String, String> byName = new java.util.HashMap<>();
         files.forEach(f -> byName.put(f.name(), f.content()));
 
@@ -183,6 +184,182 @@ class CopperTest {
                 "3,1,R2,10k,Resistor,R_Axial_P10.16mm");
         assertThat(byName.get("Copper_Demo-positions.csv").lines()).hasSize(4)
                 .first().isEqualTo("Designator,Value,Package,PosX,PosY,Rotation,Side");
+    }
+
+    @Test
+    void ipcNetlistAndGerberJobDescribeTheBoard() {
+        place("R1", "builtin.resistor");
+        place("R2", "builtin.resistor");
+        connect("A very long net name", "R1.1", "R2.1");
+        project = board.syncFromSchematic(project);
+        UUID a = net("A very long net name");
+        project = board.addVia(project, new Via(UUID.randomUUID(), a, 70, 50, 0.8, 0.4));
+        var files = new FabricationExporter().export(project);
+        String ipc = files.stream().filter(f -> f.name().endsWith(".ipc")).findFirst().orElseThrow().content();
+        var r1 = pad("R1", "1");
+        assertThat(ipc.lines()).contains("P  UNITS CUST 1", "P  NNAME1     A very long net name").last()
+                .isEqualTo("999");
+        String record = ipc.lines().filter(l -> l.startsWith("317NNAME1") && l.contains("R1    -1")).findFirst()
+                .orElseThrow();
+        assertThat(record.substring(20, 26)).isEqualTo("R1    ");
+        assertThat(record.substring(26, 31)).isEqualTo("-1   ");
+        assertThat(record.substring(32, 41)).isEqualTo(String.format(java.util.Locale.ROOT, "D%04dPA00",
+                Math.round(r1.drillMm() * 1000)));
+        assertThat(record.substring(41, 57)).isEqualTo(String.format(java.util.Locale.ROOT, "X+%06dY+%06d",
+                Math.round(r1.xMm() * 1000), Math.round(r1.yMm() * 1000)));
+        assertThat(record.substring(57, 71)).matches("X\\d{4}Y\\d{4}R000");
+        assertThat(record.substring(72, 74)).isEqualTo("S0");
+        assertThat(ipc.lines().filter(l -> l.startsWith("317") && l.substring(20, 26).equals("VIA   "))).singleElement()
+                .satisfies(l -> assertThat(l).contains("X+070000Y+050000").endsWith("S3"));
+        assertThat(ipc.lines().filter(l -> l.startsWith("317N/C"))).hasSize(2);
+
+        String job = files.stream().filter(f -> f.name().endsWith(".gbrjob")).findFirst().orElseThrow().content();
+        assertThat(job).contains("\"LayerNumber\": 2", "\"Size\": {\"X\": 80.0000, \"Y\": 60.0000}",
+                "{\"Path\": \"Copper_Demo-F_Cu.gbr\", \"FileFunction\": \"Copper,L1,Top\", \"FilePolarity\": \"Positive\"}",
+                "\"FileFunction\": \"Soldermask,Bot\", \"FilePolarity\": \"Negative\"");
+        assertThat(job.chars().filter(c -> c == '{').count()).isEqualTo(job.chars().filter(c -> c == '}').count());
+    }
+
+    @Test
+    void kicadBoardRoundTripsPlacementsCopperZonesAndTexts() {
+        place("R1", "builtin.resistor");
+        place("R2", "builtin.resistor");
+        place("Q1", "builtin.npn");
+        connect("A", "R1.1", "R2.1", "Q1.B");
+        connect("B", "R1.2", "Q1.C");
+        project = board.syncFromSchematic(project);
+        project = board.place(project, project.component("Q1").id(), 60, 30, 90);
+        project = board.autoroute(project, new AutoRouter.Options(Set.of(), 0.4, 0.8, 0.4)).project();
+        UUID a = net("A");
+        project = board.addVia(project, new Via(UUID.randomUUID(), a, 70, 50, 0.8, 0.4));
+        project = board.addZone(project, new Zone(UUID.randomUUID(), a, "bottom",
+                List.of(new Point(1, 1), new Point(79, 1), new Point(79, 59), new Point(1, 59)), 0.3));
+        project = board.addText(project, new Design.BoardText(UUID.randomUUID(), "Rev \"2\"", "bottom", 40, 5, 2,
+                180));
+        Project original = project;
+
+        String kicad = new KiCadExporter().export(original);
+        assertThat(kicad).startsWith("(kicad_pcb (version 20240108)").contains("(net 1 \"A\")",
+                "(property \"Reference\" \"Q1\"", "(at 60 30 90)", "(layer \"Edge.Cuts\")",
+                "(gr_text \"Rev \\\"2\\\"\" (at 40 55 180) (layer \"B.SilkS\")", "(justify mirror)");
+        SExpression.parse(kicad);
+
+        Project moved = board.place(original, original.component("R1").id(), 5, 5, 0);
+        moved = moved.withBoard(moved.board().withCopper(List.of(), List.of(), List.of()).withTexts(List.of())
+                .resized(100, 100, 1.0, original.board().clearanceMm()));
+        var result = new KiCadImporter().apply(moved, kicad);
+        Design.Board imported = result.project().board();
+        Design.Board expected = original.board();
+        assertThat(result.warnings()).isEmpty();
+        assertThat(imported.widthMm()).isEqualTo(80);
+        assertThat(imported.heightMm()).isEqualTo(60);
+        assertThat(imported.thicknessMm()).isEqualTo(1.6);
+        java.util.Comparator<Double> close = (x, y) -> Math.abs(x - y) < 1e-6 ? 0 : Double.compare(x, y);
+        assertThat(imported).usingRecursiveComparison().withComparatorForType(close, Double.class)
+                .ignoringCollectionOrderInFields("placements").isEqualTo(expected);
+        assertThat(result.placements()).isEqualTo(3);
+    }
+
+    @Test
+    void kicadImportMapsForeignBoardsAndWarnsAboutUnsupportedItems() {
+        place("R1", "builtin.resistor");
+        place("R2", "builtin.resistor");
+        connect("GND", "R1.1", "R2.1");
+        String foreign = """
+                (kicad_pcb (version 20221018) (generator pcbnew)
+                  (general (thickness 1.2))
+                  (net 0 "")
+                  (net 1 "gnd")
+                  (net 2 "VCC")
+                  (module "R" (layer "F.Cu") (at 120 80 30)
+                    (fp_text reference "R1" (at 0 0) (layer "F.SilkS")))
+                  (footprint "X" (layer "B.Cu") (at 140 90)
+                    (property "Reference" "U9"))
+                  (gr_line (start 100 50) (end 150 50) (layer "Edge.Cuts") (width 0.1))
+                  (gr_line (start 150 50) (end 150 100) (layer "Edge.Cuts") (width 0.1))
+                  (gr_arc (start 100 100) (mid 95 75) (end 100 50) (layer "Edge.Cuts") (width 0.1))
+                  (segment (start 110 60) (end 120 60) (width 0.3) (layer "F.Cu") (net 1))
+                  (segment (start 120 60) (end 120 70) (width 0.3) (layer "F.Cu") (net 1))
+                  (segment (start 110 60) (end 120 60) (width 0.3) (layer "In1.Cu") (net 1))
+                  (segment (start 110 65) (end 120 65) (width 0.3) (layer "F.Cu") (net 2))
+                  (arc (start 130 60) (mid 135 65) (end 140 60) (width 0.25) (layer "B.Cu") (net 1))
+                  (via (at 125 75) (size 0.9) (drill 0.45) (layers "F.Cu" "B.Cu") (net 1))
+                  (zone (net 1) (net_name "gnd") (layers "F&B.Cu") (connect_pads (clearance 0.4))
+                    (polygon (pts (xy 101 51) (xy 149 51) (xy 149 99) (xy 101 99))))
+                  (zone (net 0) (net_name "") (layer "F.Cu") (keepout (tracks not_allowed))
+                    (polygon (pts (xy 101 51) (xy 102 51) (xy 102 52))))
+                  (gr_text "Hello\\nworld" (at 125 95 0) (layer "F.SilkS") (effects (font (size 1.2 1.2))))
+                  (gr_text "fab note" (at 125 95) (layer "F.Fab"))
+                  (dimension (type aligned))
+                )
+                """;
+        var result = new KiCadImporter().apply(project, foreign);
+        var b = result.project().board();
+        assertThat(b.widthMm()).isCloseTo(55, within(1e-6));
+        assertThat(b.heightMm()).isEqualTo(50);
+        assertThat(b.thicknessMm()).isEqualTo(1.2);
+        assertThat(b.placements()).singleElement().satisfies(p -> {
+            assertThat(p.xMm()).isCloseTo(25, within(1e-6));
+            assertThat(p.yMm()).isCloseTo(20, within(1e-6));
+            assertThat(p.rotation()).isEqualTo(0);
+        });
+        UUID gnd = net("GND");
+        assertThat(b.traces()).hasSize(2);
+        assertThat(b.traces().getFirst().points()).hasSize(3);
+        assertThat(b.traces().getFirst().points().getFirst()).isEqualTo(new Point(15, 40));
+        assertThat(b.traces().get(1).layer()).isEqualTo("bottom");
+        assertThat(b.traces().get(1).points().size()).isGreaterThan(3);
+        assertThat(b.vias()).singleElement().satisfies(v -> assertThat(v.netId()).isEqualTo(gnd));
+        assertThat(b.zones()).extracting(Zone::layer).containsExactly("top", "bottom");
+        assertThat(b.zones().getFirst().clearanceMm()).isEqualTo(0.4);
+        assertThat(b.texts()).singleElement().satisfies(t -> assertThat(t.text()).isEqualTo("Hello world"));
+        assertThat(String.join("\n", result.warnings())).contains("rotated 30", "U9", "VCC", "inner layers",
+                "keepout", "not on a silkscreen layer", "1 dimension");
+
+        assertThatThrownBy(() -> new KiCadImporter().apply(project, "(not_a_board)"))
+                .isInstanceOfSatisfying(DesignException.class, e -> assertThat(e.code()).isEqualTo("KICAD_INVALID"));
+        assertThatThrownBy(() -> new KiCadImporter().apply(project, "(kicad_pcb (version 1)"))
+                .isInstanceOfSatisfying(DesignException.class, e -> assertThat(e.code()).isEqualTo("KICAD_INVALID"));
+    }
+
+    @Test
+    void dxfAndZipExportsAreWellFormed() throws Exception {
+        place("R1", "builtin.resistor");
+        place("R2", "builtin.resistor");
+        connect("A", "R1.1", "R2.1");
+        project = board.syncFromSchematic(project);
+        project = board.route(project, UUID.randomUUID(), pin("R1", "1"), pin("R2", "1"), "top", 0.4);
+        project = board.addText(project, new Design.BoardText(UUID.randomUUID(), "DXF", "top", 40, 50, 2, 0));
+        var exports = new BoardExports();
+
+        var dxf = exports.export(project, "dxf");
+        assertThat(dxf.name()).isEqualTo("Copper_Demo.dxf");
+        List<String> lines = new String(dxf.bytes(), java.nio.charset.StandardCharsets.UTF_8).lines().toList();
+        assertThat(lines.size() % 2).isZero();
+        for (int i = 0; i < lines.size(); i += 2) {
+            assertThat(lines.get(i).strip()).as("group code at line %d", i + 1).matches("\\d+");
+        }
+        assertThat(lines).startsWith("0", "SECTION", "2", "HEADER").endsWith("0", "EOF")
+                .contains("AC1009", "EDGE", "F_CU", "B_CU", "F_SILK", "B_SILK", "DRILL", "SOLID", "CIRCLE");
+        long polylines = lines.stream().filter("POLYLINE"::equals).count();
+        assertThat(polylines).isEqualTo(lines.stream().filter("SEQEND"::equals).count()).isGreaterThan(3);
+
+        var zip = exports.export(project, "fabrication-zip");
+        assertThat(zip.binary()).isTrue();
+        assertThat(zip.name()).isEqualTo("Copper_Demo-fabrication.zip");
+        List<String> entries = new java.util.ArrayList<>();
+        try (var in = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(zip.bytes()))) {
+            for (var entry = in.getNextEntry(); entry != null; entry = in.getNextEntry()) {
+                entries.add(entry.getName());
+                assertThat(in.readAllBytes()).isNotEmpty();
+            }
+        }
+        assertThat(entries).hasSize(12).contains("Copper_Demo-F_Cu.gbr", "Copper_Demo-job.gbrjob");
+        assertThat(exports.export(project, "fabrication-zip").bytes()).isEqualTo(zip.bytes());
+        assertThat(exports.export(project, "kicad").name()).isEqualTo("Copper_Demo.kicad_pcb");
+        assertThatThrownBy(() -> exports.export(project, "eagle"))
+                .isInstanceOfSatisfying(DesignException.class,
+                        e -> assertThat(e.code()).isEqualTo("EXPORT_UNKNOWN_FORMAT"));
     }
 
     @Test
@@ -322,5 +499,46 @@ class CopperTest {
 
     private void connect(String name, String... pins) {
         project = editor.connect(project, name, Arrays.stream(pins).map(this::pin).toList());
+    }
+
+    @Test
+    void footprintLegendsDrawBodyGraphicsAndKeepInkOffThePads() {
+        for (var definition : library.all()) {
+            var pads = definition.footprint().pads();
+            var legend = FootprintLegend.local(definition);
+            if (pads.isEmpty()) {
+                assertThat(legend).as(definition.id()).isEmpty();
+                continue;
+            }
+            assertThat(legend).as(definition.id()).hasSizeGreaterThan(1);
+            for (var stroke : legend.subList(1, legend.size())) {
+                for (var pad : pads) {
+                    var rect = new PcbGeometry.Rect(pad.xMm(), pad.yMm(), pad.widthMm(), pad.heightMm());
+                    for (int i = 0; i + 1 < stroke.size(); i++) {
+                        assertThat(PcbGeometry.segmentToRect(stroke.get(i), stroke.get(i + 1), rect))
+                                .as(definition.id()).isGreaterThanOrEqualTo(FootprintLegend.PAD_CLEARANCE_MM);
+                    }
+                }
+            }
+        }
+        // resistor: courtyard, body and two leads; diode adds a two-line cathode band on the K (pin 2, +X) side
+        assertThat(FootprintLegend.local(library.get("builtin.resistor"))).hasSize(4);
+        var diode = FootprintLegend.local(library.get("builtin.diode"));
+        assertThat(diode).hasSize(6);
+        assertThat(diode.getLast().getFirst().xMm()).isPositive();
+        // DIP: pin-1 notch on the top edge and a dot near pin 1 (top left)
+        var dip = FootprintLegend.local(library.get("builtin.74hc00"));
+        assertThat(dip).anySatisfy(s -> assertThat(s).allSatisfy(p -> assertThat(p.yMm()).isLessThanOrEqualTo(9.8 + 1e-6)
+                .isGreaterThan(8.7)));
+        assertThat(dip.getLast()).allSatisfy(p -> assertThat(p.xMm()).isNegative());
+
+        place("D1", "builtin.diode");
+        var component = project.component("D1");
+        var rotated = new Design.Placement(component.id(), 20, 30, 90);
+        var local = FootprintLegend.local(component.definition());
+        var board = FootprintLegend.strokes(component, rotated);
+        double[] offset = PcbGeometry.rotate(local.get(1).getFirst().xMm(), local.get(1).getFirst().yMm(), 90);
+        assertThat(board.get(1).getFirst().xMm()).isCloseTo(20 + offset[0], within(1e-9));
+        assertThat(board.get(1).getFirst().yMm()).isCloseTo(30 + offset[1], within(1e-9));
     }
 }

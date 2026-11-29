@@ -53,6 +53,38 @@ final class Symbols {
     private Symbols() {
     }
 
+    private static final Map<String, javafx.scene.image.Image> THUMBNAILS = new java.util.HashMap<>();
+
+    /** A small picture of the definition's symbol for the palette, cached per definition version (FX thread). */
+    static javafx.scene.image.Image thumbnail(net.talaatharb.expanse.dto.ApiModels.DefinitionView definition) {
+        return THUMBNAILS.computeIfAbsent(definition.id() + "@" + definition.version() + "#"
+                + definition.pins().size(), key -> drawThumbnail(definition));
+    }
+
+    private static javafx.scene.image.Image drawThumbnail(net.talaatharb.expanse.dto.ApiModels.DefinitionView d) {
+        Map<String, String> properties = new java.util.HashMap<>();
+        d.parameters().forEach(p -> properties.put(p.name(), p.defaultValue()));
+        var component = new ComponentView(java.util.UUID.randomUUID(), null, referencePrefix(d.kind()) + "1",
+                d.id(), d.version(), d.name(), d.kind(), 0, 0, 0, properties, d.parameters(), d.pcbReady(),
+                d.pins());
+        double width = 34;
+        double height = 24;
+        double[] half = halfExtents(component);
+        double scale = Math.min((width - 4) / (2 * half[0]), (height - 4) / (2 * half[1]));
+        var canvas = new javafx.scene.canvas.Canvas(width, height);
+        var g = canvas.getGraphicsContext2D();
+        g.translate(width / 2, height / 2);
+        g.scale(scale, scale);
+        var ink = javafx.scene.paint.Color.web("#263238");
+        g.setStroke(ink);
+        g.setFill(ink);
+        g.setLineCap(javafx.scene.shape.StrokeLineCap.ROUND);
+        drawBody(g, component);
+        var parameters = new javafx.scene.SnapshotParameters();
+        parameters.setFill(javafx.scene.paint.Color.TRANSPARENT);
+        return canvas.snapshot(parameters, null);
+    }
+
     private static Map<String, double[]> twoPinHorizontal() {
         return Map.of("1", new double[]{-LEAD, 0}, "2", new double[]{LEAD, 0});
     }

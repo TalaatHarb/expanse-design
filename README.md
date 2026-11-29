@@ -65,6 +65,10 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
   clearance, a grid autorouter that uses both layers and vias, ratsnest,
   shorts/clearance/outline DRC. Copper, silkscreen, via and ratsnest layers can be
   shown or hidden; traces move between layers one at a time or per net.
+- **Silkscreen legend**: every footprint gets a component outline on the top silkscreen
+  (courtyard, axial body with leads, diode cathode band, capacitor/LED circle, TO-92 "D",
+  DIP notch, pin-1 dot, "+" marks) kept clear of the pads; it is drawn in the PCB view and
+  plotted into Gerbers, artwork, DXF and KiCad exports.
 - **Silkscreen text**: vector stroke-font text on the top or bottom silkscreen
   (mirrored on the bottom), with height and rotation, plotted into the Gerbers.
 - **Sample projects**: seven built-in, fully laid-out circuits (Basic RLC, BJT LED
@@ -73,8 +77,15 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
   into an empty local store and can be created any time from *File > New from
   sample...*, REST or MCP.
 - **Fabrication**: Gerber RS-274X (copper, mask, top/bottom silkscreen with text, outline), Excellon
-  drill, BOM and pick-and-place CSV, from the desktop (File > Export fabrication
-  files...), REST or MCP.
+  drill, BOM, pick-and-place CSV, IPC-D-356 netlist and Gerber X2 job file, from the desktop
+  (File > Export fabrication files...), REST or MCP.
+- **Board exchange formats**: export the board as a KiCad 8 `.kicad_pcb`, an R12 DXF
+  (one layer per copper/silk/outline/drill), an IPC-D-356 netlist, a Gerber job file
+  or a fabrication zip (*File > Export board as*, `GET /api/v1/projects/{id}/exports/{format}`,
+  MCP `pcb.export_file`). *File > Import KiCad board layout...* (REST `import-kicad`, MCP
+  `pcb.import_kicad`) applies a KiCad layout to the open project as one undoable revision:
+  footprints by reference, tracks/arcs/vias/zones by net name, silkscreen text, board outline;
+  anything unsupported (inner layers, keepouts, unknown references) is reported as a warning.
 - **Home etching artwork**: print selected layers (top/bottom copper, silkscreen,
   outline) at exact 1:1 scale, mirrored and/or negative, with drill centre marks,
   for toner transfer or positive/negative photoresist. The same artwork can be saved as
@@ -86,10 +97,14 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
 - **SPICE**: export a netlist (`.op` deck with diode/BJT/MOSFET models, op-amps as
   controlled sources) and import R/C/L/V/D/Q/M netlists as a new laid-out project.
 - **3D**: parametric component bodies on the board (orthographic JavaFX 3D view with a camera rig after
-  Oracle's sample application), collision/overhang checks, STL/OBJ overlay import.
+  Oracle's sample application), collision/overhang checks, STL/OBJ overlay import, and
+  export of the assembly as binary STL or OBJ + MTL (millimetres, Z up; desktop, REST
+  `exports/stl|obj|mtl`, MCP `pcb.export_file`) or of the current view as a PNG render.
+- **Look and feel**: Material Design icons (Ikonli) on menus, toolbars and tabs, symbol
+  thumbnails in the part palette, a light accent stylesheet and an application icon.
 - **Persistence**: canonical JSON schema 0.6 (0.1-0.5 files migrate on open), H2 file
   or PostgreSQL storage, atomic file save with `.bak`, revision conflict detection.
-- **MCP**: 51 policy-gated tools over stdio, including transactional change sets
+- **MCP**: 53 policy-gated tools over stdio, including transactional change sets
   and live simulation sessions.
 
 All edits from the desktop, REST and MCP go through one transactional change-set
@@ -213,7 +228,9 @@ Override the data directory with `EXPANSE_DATA_DIR` or desktop
   text on the active layer's side; drag text to move it, double-click to edit
   text/side/height/rotation, Del deletes it. The DRC list highlights
   offending objects. *File* has *Import/Export SPICE netlist...* and *Export
-  fabrication files...* (Gerber, drill, BOM, pick-and-place into a folder).
+  fabrication files...* (Gerber, drill, BOM, pick-and-place, IPC-D-356, job file into a
+  folder), *Export board as* (KiCad, DXF, IPC-D-356, Gerber job, fabrication zip) and
+  *Import KiCad board layout...*.
   *Print artwork...* (toolbar or File > Print PCB artwork..., Ctrl+P) opens a 1:1
   preview with presets: toner transfer / positive resist (top mirrored, bottom as
   seen from the top), negative resist, silkscreen transfer and a full board view.
@@ -226,6 +243,9 @@ Override the data directory with `EXPANSE_DATA_DIR` or desktop
 - **3D**: drag to orbit, scroll/right-drag to zoom, middle or Shift-drag to pan;
   Z resets, T is top view, X toggles axes, W toggles wireframe. *Import model...*
   overlays an STL or OBJ (millimetres, Z up) for visual reference only.
+  *Export model...* (or File > Export 3D model...) saves the assembly as `.stl`
+  or `.obj` (the `.mtl` materials are written next to it); *Save render...*
+  (File > Export 3D render...) saves the current view as a PNG at 2x resolution.
 
 Start with [the all-parts example](fixtures/projects/all-parts.json):
 `java -jar .\expanse-desktop\target\expanse-desktop-0.1.0-SNAPSHOT.jar --expanse.open=fixtures\projects\all-parts.json`.

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.talaatharb.expanse.assembly.AssemblyBuilder;
+import net.talaatharb.expanse.assembly.AssemblyMeshExporter;
 import net.talaatharb.expanse.domain.Design;
 import net.talaatharb.expanse.domain.Design.Project;
 import net.talaatharb.expanse.domain.DesignException;
@@ -16,6 +17,8 @@ import net.talaatharb.expanse.library.ComponentLibrary;
 import net.talaatharb.expanse.pcb.BoardAnalyzer;
 import net.talaatharb.expanse.pcb.BoardEditor;
 import net.talaatharb.expanse.pcb.ArtworkRenderer;
+import net.talaatharb.expanse.pcb.BoardExports;
+import net.talaatharb.expanse.pcb.KiCadImporter;
 import net.talaatharb.expanse.pcb.FabricationExporter;
 import net.talaatharb.expanse.pcb.PcbGeometry;
 import net.talaatharb.expanse.schematic.SchematicEditor;
@@ -37,9 +40,12 @@ public final class ProjectService {
     private final LogicSimulator logicSimulator = new LogicSimulator();
     private final BoardAnalyzer boardAnalyzer = new BoardAnalyzer();
     private final AssemblyBuilder assemblyBuilder = new AssemblyBuilder();
+    private final AssemblyMeshExporter meshExporter = new AssemblyMeshExporter();
     private final FabricationExporter fabricationExporter = new FabricationExporter();
     private final ArtworkRenderer artworkRenderer = new ArtworkRenderer();
     private final SpiceExporter spiceExporter = new SpiceExporter();
+    private final BoardExports boardExports = new BoardExports();
+    private final KiCadImporter kiCadImporter = new KiCadImporter();
 
     public ProjectService(ProjectRepository repository, ProjectJson json, ComponentLibrary library,
                           SchematicEditor editor, DesignValidator validator) {
@@ -254,6 +260,55 @@ public final class ProjectService {
                         .toList(), artwork.svg());
     }
 
+    public BoardExportView exportBoard(UUID id, String format) {
+        Project project = repository.get(id);
+        var file = AssemblyMeshExporter.FORMATS.contains(format) ? modelExport(project, format)
+                : boardExports.export(project, format);
+        LOG.info("action=pcb.export_file project={} revision={} format={} bytes={} outcome=success", id,
+                project.revision(), format, file.bytes().length);
+        return new BoardExportView(id, project.revision(), format, file.name(), file.mediaType(), file.binary(),
+                file.binary() ? java.util.Base64.getEncoder().encodeToString(file.bytes())
+                        : new String(file.bytes(), java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** 3D assembly model files: binary STL, or OBJ plus its MTL material library (same base name). */
+    private BoardExports.ExportFile modelExport(Project project, String format) {
+        var scene = assemblyBuilder.build(project);
+        String base = FabricationExporter.baseName(project.name()) + "-3d";
+        return switch (format) {
+            case "stl" -> new BoardExports.ExportFile(base + ".stl", "model/stl", meshExporter.stl(scene, base), true);
+            case "obj" -> new BoardExports.ExportFile(base + ".obj", "model/obj",
+                    meshExporter.obj(scene, base + ".mtl").getBytes(java.nio.charset.StandardCharsets.UTF_8), false);
+            default -> new BoardExports.ExportFile(base + ".mtl", "model/mtl",
+                    meshExporter.mtl(scene).getBytes(java.nio.charset.StandardCharsets.UTF_8), false);
+        };
+    }
+
+    /** Applies a KiCad board layout as one undoable revision; the schematic is unchanged. */
+    public KiCadImportResult importKiCad(UUID id, KiCadImport request) {
+        String action = "pcb.import_kicad";
+        try {
+            Project current = repository.get(id);
+            checkRevision(current, request.expectedRevision());
+            var imported = kiCadImporter.apply(current, request.content());
+            Project next = imported.project().committed(current.revision());
+            repository.replace(next, current.revision());
+            LOG.info("action={} project={} revision={} placements={} traces={} warnings={} outcome=success", action,
+                    id, next.revision(), imported.placements(), imported.traces(), imported.warnings().size());
+            String change = "Imported KiCad board: " + imported.placements() + " placements, " + imported.traces()
+                    + " traces, " + imported.vias() + " vias, " + imported.zones() + " zones, " + imported.texts()
+                    + " texts";
+            var result = new ChangeResult(id, current.revision(), next.revision(), true, List.of(change), List.of(),
+                    diagnostics(next), snapshot(next));
+            return new KiCadImportResult(result, imported.placements(), imported.traces(), imported.vias(),
+                    imported.zones(), imported.texts(), imported.warnings());
+        } catch (DesignException e) {
+            LOG.warn("action={} project={} expectedRevision={} outcome=rejected code={}", action, id,
+                    request.expectedRevision(), e.code());
+            throw e;
+        }
+    }
+
     public SpiceView exportSpice(UUID id) {
         Project project = repository.get(id);
         var export = spiceExporter.export(project);
@@ -392,10 +447,13 @@ public final class ProjectService {
                         SampleProjects.list().stream().map(SampleView::name).toList())),
                 new Capability("pcb.fabrication", true,
                         "Gerber RS-274X X2 copper, mask, silkscreen (with text) and outline layers, Excellon drill, "
-                                + "BOM and pick-and-place CSV"),
+                                + "BOM, pick-and-place CSV, IPC-D-356A netlist and Gerber job file"),
                 new Capability("pcb.artwork", true,
                         "1:1 printable copper/silkscreen/outline artwork (SVG and shapes), mirrored or negative for "
                                 + "toner transfer and photoresist"),
+                new Capability("pcb.exchange", true,
+                        "Board exchange formats: KiCad .kicad_pcb export and import, DXF, IPC-D-356A netlist, Gerber "
+                                + "job file and a fabrication zip"),
                 new Capability("assembly3d", true, "Parametric bodies derived from the board; collision checks"),
                 new Capability("mcp.read", true, "Separate stdio MCP bridge using the same authenticated API"),
                 new Capability("mcp.mutate", true, "Preview/apply change sets; mutations configurable per bridge"));

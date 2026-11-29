@@ -148,6 +148,15 @@ every part kind works end to end before selecting heavyweight engines:
   primitives and prints it scaled by 72/25.4 points per millimetre, so printers
   render it at their native resolution; PNG export rasterises the primitives at
   the chosen DPI and stores it in the pHYs chunk.
+- Exchange formats: `BoardExports` (expanse-pcb) writes KiCad 8 `.kicad_pcb`,
+  R12 DXF, IPC-D-356A and Gerber X2 job files and a deterministic fabrication zip
+  from the same board geometry. `KiCadImporter` parses `.kicad_pcb` with a small
+  S-expression reader and maps it onto the existing schematic (footprints by
+  reference, copper by net name), so imports are revisions that undo like any edit.
+- Silkscreen legend: `FootprintLegend` (expanse-pcb) derives component outline
+  polylines from each footprint (pads, courtyard and body shape), keeping ink a
+  pad clearance away from copper. Every silk consumer (Gerber, artwork, DXF, KiCad,
+  the `PlacementView` shown by the desktop) uses the same strokes.
 - Logic: a shared catalog (`Logic` in the domain) defines gate, flip-flop (D, JK,
   T, rising or falling edge) and SR latch units and pinouts for virtual parts and
   74HC ICs. Analog analyses model outputs as 50 ohm drivers to
@@ -163,9 +172,11 @@ every part kind works end to end before selecting heavyweight engines:
   with JavaFX 3D (camera rig after Oracle's "Building a 3D Sample Application"), using an orthographic `ParallelCamera` with zoom and depth compression on the camera so nothing clips.
   STL/OBJ files can be overlaid in the viewer through a `ModelImporter` adapter;
   a third-party importer (e.g. InteractiveMesh) can be added behind that
-  interface. STEP and true solid geometry remain R3 work.
+  interface. `AssemblyMeshExporter` triangulates the same solids into binary STL
+  and OBJ + MTL (millimetres, Z up) for the board export endpoint. STEP and true
+  solid geometry remain R3 work.
 
-Engine selection for production (ngspice/Xyce, KiCad interop, OCCT) still
+Engine selection for production (ngspice/Xyce, full KiCad schematic interop, OCCT) still
 follows the plan's evaluation gates. Adapters belong behind application ports
 and must not leak native types into the domain.
 

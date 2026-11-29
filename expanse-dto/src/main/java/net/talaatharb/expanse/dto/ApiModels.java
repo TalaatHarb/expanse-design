@@ -70,8 +70,9 @@ public final class ApiModels {
     public record WireView(UUID id, UUID fromPinId, UUID toPinId, List<PointView> points) {
     }
 
+    /** {@code legend} holds the top silkscreen polylines in board millimetres; the first is the courtyard. */
     public record PlacementView(UUID componentId, String reference, double xMm, double yMm, int rotation,
-                                double courtyardWidthMm, double courtyardHeightMm) {
+                                double courtyardWidthMm, double courtyardHeightMm, List<List<PointView>> legend) {
     }
 
     public record TraceView(UUID id, UUID netId, String layer, double widthMm, List<PointView> points) {
@@ -567,6 +568,22 @@ public final class ApiModels {
     public record ArtworkView(UUID projectId, long revision, List<String> layers, boolean mirror, boolean negative,
                               double widthMm, double heightMm, double boardWidthMm, double boardHeightMm,
                               List<ArtworkShapeView> shapes, String svg) {
+    }
+
+    /**
+     * A board file in a standard format: kicad (.kicad_pcb), dxf, ipc356 (IPC-D-356A netlist), gbrjob (Gerber job)
+     * or fabrication-zip (every fabrication file). Binary content (the zip) is base64 encoded.
+     */
+    public record BoardExportView(UUID projectId, long revision, String format, String fileName, String mediaType,
+                                  boolean base64, String content) {
+    }
+
+    /** A KiCad .kicad_pcb whose layout is applied to the project, matching footprints by reference and nets by name. */
+    public record KiCadImport(long expectedRevision, @NotBlank @Size(max = 20_000_000) String content) {
+    }
+
+    public record KiCadImportResult(ChangeResult result, int placements, int traces, int vias, int zones, int texts,
+                                    List<String> warnings) {
     }
 
     /** Name defaults to the netlist title line. */

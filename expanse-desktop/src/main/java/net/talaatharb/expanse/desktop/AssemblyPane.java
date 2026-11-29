@@ -132,9 +132,16 @@ final class AssemblyPane {
         });
         var refresh = new Button("Refresh");
         refresh.setOnAction(e -> refresh());
+        var exportModel = new Button("Export model...");
+        exportModel.setTooltip(new Tooltip("Save the board assembly as STL or OBJ (+ MTL), millimetres, Z up"));
+        exportModel.setOnAction(e -> exportModel());
+        var saveRender = new Button("Save render...");
+        saveRender.setTooltip(new Tooltip("Save the current 3D view as a PNG at twice the screen resolution"));
+        saveRender.setOnAction(e -> saveRender());
         var toolbar = new HBox(6, refresh, reset, top, wireframe, showAxes, new Separator(Orientation.VERTICAL),
-                importModel, clearModel);
+                importModel, clearModel, new Separator(Orientation.VERTICAL), exportModel, saveRender);
         toolbar.setPadding(new Insets(4));
+        toolbar.getStyleClass().add("workbench-toolbar");
         findings.setCellFactory(view -> new ListCell<>() {
             @Override
             protected void updateItem(Diagnostic item, boolean empty) {
@@ -312,6 +319,55 @@ final class AssemblyPane {
         }
         workbench.status("3D: " + view.solids().size() + " solids, max height "
                 + String.format(java.util.Locale.ROOT, "%.1f mm", view.maxHeightMm()));
+    }
+
+    /** Writes the server-side mesh export; for OBJ the material library is written next to it. */
+    void exportModel() {
+        if (workbench.project() == null) {
+            return;
+        }
+        var chooser = new FileChooser();
+        chooser.setTitle("Export 3D model");
+        chooser.getExtensionFilters().addAll(new FileChooser.ExtensionFilter("STL model (*.stl)", "*.stl"),
+                new FileChooser.ExtensionFilter("Wavefront OBJ (*.obj)", "*.obj"));
+        String base = workbench.project().name().replaceAll("[^A-Za-z0-9._-]+", "_") + "-3d";
+        chooser.setInitialFileName(base + ".stl");
+        var hook = WorkbenchApplication.fileDialog;
+        File file = hook != null ? hook.choose(true) : chooser.showSaveDialog(root.getScene().getWindow());
+        if (file == null) {
+            return;
+        }
+        String name = file.getName();
+        boolean obj = name.toLowerCase(java.util.Locale.ROOT).endsWith(".obj")
+                || (!name.contains(".") && chooser.getSelectedExtensionFilter() != null
+                && chooser.getSelectedExtensionFilter().getExtensions().contains("*.obj"));
+        java.nio.file.Path path = name.contains(".") ? file.toPath()
+                : file.toPath().resolveSibling(name + (obj ? ".obj" : ".stl"));
+        UUID id = workbench.project().id();
+        workbench.run(() -> {
+            var api = workbench.api();
+            if (!obj) {
+                byte[] bytes = java.util.Base64.getDecoder().decode(api.exportBoard(id, "stl").content());
+                java.nio.file.Files.write(path, bytes);
+                return path.getFileName() + " (" + bytes.length + " bytes)";
+            }
+            String stem = path.getFileName().toString().replaceFirst("\\.[^.]*$", "");
+            java.nio.file.Path mtl = path.resolveSibling(stem + ".mtl");
+            String model = api.exportBoard(id, "obj").content()
+                    .replaceFirst("(?m)^mtllib .*$", java.util.regex.Matcher.quoteReplacement("mtllib " + mtl.getFileName()));
+            java.nio.file.Files.writeString(path, model);
+            java.nio.file.Files.writeString(mtl, api.exportBoard(id, "mtl").content());
+            return path.getFileName() + " and " + mtl.getFileName();
+        }, written -> workbench.status("Exported 3D model " + written));
+    }
+
+    /** Snapshots the 3D view (at 2×) to a PNG image. */
+    void saveRender() {
+        if (workbench.project() == null) {
+            return;
+        }
+        ImageExport.save(root.getScene().getWindow(), workbench, "Save 3D render",
+                workbench.project().name() + "-3d", () -> ImageExport.snapshot(subScene, 2));
     }
 
     static Shape3D solid(SolidView solid) {

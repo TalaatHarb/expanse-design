@@ -51,6 +51,8 @@ public final class WorkbenchTools {
     private static final List<String> LIVE_INPUTS = List.of("toggle", "press", "release", "open", "close", "high",
             "low");
     private static final List<String> LIVE_CONTROLS = List.of("pause", "resume", "step", "speed");
+    private static final List<String> BOARD_FORMATS = List.of("kicad", "dxf", "ipc356", "gbrjob",
+            "fabrication-zip", "stl", "obj", "mtl");
     private static final List<String> ARTWORK_LAYERS = List.of("top-copper", "bottom-copper", "top-silk",
             "bottom-silk", "outline");
 
@@ -186,6 +188,30 @@ public final class WorkbenchTools {
                             "files", fabrication.files().stream().map(f -> Map.of("name", f.name(), "mediaType",
                                     f.mediaType(), "bytes", f.content().length())).toList(),
                             "findings", fabrication.findings());
+                });
+        add(tools, "pcb.export_file", "Export board file",
+                "Export the board in a standard format: kicad (KiCad 8 .kicad_pcb with footprints, tracks, vias, "
+                        + "zones, silkscreen texts and the outline), dxf (ASCII R12 in mm with EDGE, F_CU, B_CU, F_SILK, "
+                        + "B_SILK and DRILL layers), ipc356 (IPC-D-356A bare-board test netlist), gbrjob (Gerber job "
+                        + "file), fabrication-zip (all Gerber, drill, BOM, placement, netlist and job files; base64), "
+                        + "or the 3D assembly model: stl (binary STL in mm, Z up; base64), obj (Wavefront OBJ, one "
+                        + "object per solid) and mtl (its material library). "
+                        + "Set includeContent to false to get the file name and size only.",
+                Kind.READ, List.of(req("projectId", UUID_SCHEMA),
+                        req("format", Map.of("type", "string", "enum", BOARD_FORMATS)),
+                        opt("includeContent", Map.of("type", "boolean"))),
+                args -> {
+                    String format = args.string("format");
+                    if (!BOARD_FORMATS.contains(format)) {
+                        throw new IllegalArgumentException("format must be one of " + BOARD_FORMATS);
+                    }
+                    var file = api.exportBoard(args.uuid("projectId"), format);
+                    if (!args.has("includeContent") || args.bool("includeContent")) {
+                        return file;
+                    }
+                    return Map.of("projectId", file.projectId(), "revision", file.revision(), "format",
+                            file.format(), "fileName", file.fileName(), "mediaType", file.mediaType(), "base64",
+                            file.base64(), "characters", file.content().length());
                 });
         add(tools, "pcb.export_artwork", "Export printable PCB artwork",
                 "Render selected board layers (top-copper, bottom-copper, top-silk, bottom-silk, outline) as a 1:1 "
@@ -465,6 +491,21 @@ public final class WorkbenchTools {
                 Kind.DESTRUCTIVE, List.of(req("projectId", UUID_SCHEMA), req("expectedRevision", REVISION),
                         req("component", SELECTOR)),
                 args -> single(args, new DeleteComponentOp(args.string("component"))));
+        add(tools, "pcb.import_kicad", "Import KiCad board",
+                "Replace the board layout with a KiCad .kicad_pcb (KiCad 6 to 9) as one undoable revision. "
+                        + "Footprints are matched to components by reference and tracks, vias and zones to nets by "
+                        + "name; the outline comes from the Edge.Cuts bounding box. Only F.Cu and B.Cu copper and "
+                        + "silkscreen texts are imported; skipped items are listed in warnings. The schematic is "
+                        + "unchanged.",
+                Kind.DESTRUCTIVE, List.of(req("projectId", UUID_SCHEMA), req("expectedRevision", REVISION),
+                        req("content", Map.of("type", "string", "minLength", 1, "maxLength", 20_000_000))),
+                args -> {
+                    var imported = api.importKiCad(args.uuid("projectId"),
+                            new KiCadImport(args.longValue("expectedRevision"), args.string("content")));
+                    return new KiCadImportResult(trim(imported.result(), false), imported.placements(),
+                            imported.traces(), imported.vias(), imported.zones(), imported.texts(),
+                            imported.warnings());
+                });
         add(tools, "project.delete", "Delete project", "Permanently delete a project at the expected revision.",
                 Kind.DESTRUCTIVE, List.of(req("projectId", UUID_SCHEMA), req("expectedRevision", REVISION)), args -> {
                     api.delete(args.uuid("projectId"), args.longValue("expectedRevision"));

@@ -86,6 +86,12 @@ public interface WorkbenchApi {
     @PostMapping("/api/v1/projects/{id}/artwork")
     ArtworkView artwork(@PathVariable("id") UUID id, @Valid @RequestBody ArtworkRequest request);
 
+    @GetMapping("/api/v1/projects/{id}/exports/{format}")
+    BoardExportView exportBoard(@PathVariable("id") UUID id, @PathVariable("format") String format);
+
+    @PostMapping("/api/v1/projects/{id}/import-kicad")
+    KiCadImportResult importKiCad(@PathVariable("id") UUID id, @Valid @RequestBody KiCadImport request);
+
     @GetMapping("/api/v1/projects/{id}/spice")
     SpiceView exportSpice(@PathVariable("id") UUID id);
 

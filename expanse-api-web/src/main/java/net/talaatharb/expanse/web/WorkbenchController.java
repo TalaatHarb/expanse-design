@@ -123,6 +123,16 @@ public final class WorkbenchController implements WorkbenchApi {
     }
 
     @Override
+    public BoardExportView exportBoard(UUID id, String format) {
+        return service.exportBoard(id, format);
+    }
+
+    @Override
+    public KiCadImportResult importKiCad(UUID id, KiCadImport request) {
+        return service.importKiCad(id, request);
+    }
+
+    @Override
     public SpiceImportResult importSpice(SpiceImport request) {
         return service.importSpice(request);
     }

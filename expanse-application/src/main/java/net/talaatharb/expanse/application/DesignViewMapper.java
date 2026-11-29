@@ -116,7 +116,9 @@ public interface DesignViewMapper {
         var component = project.component(placement.componentId());
         var footprint = component.definition().footprint();
         return new PlacementView(placement.componentId(), component.reference(), placement.xMm(), placement.yMm(),
-                placement.rotation(), footprint.courtyardWidthMm(), footprint.courtyardHeightMm());
+                placement.rotation(), footprint.courtyardWidthMm(), footprint.courtyardHeightMm(),
+                net.talaatharb.expanse.pcb.FootprintLegend.strokes(component, placement).stream()
+                        .map(stroke -> stroke.stream().map(this::point).toList()).toList());
     }
 
     default Summary summary(Project project) {

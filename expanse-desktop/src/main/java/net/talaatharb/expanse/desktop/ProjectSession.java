@@ -105,6 +105,20 @@ final class ProjectSession {
         return step(false);
     }
 
+    /** Applies a KiCad board layout to the open project as one undoable revision. */
+    KiCadImportResult importKiCad(String content) {
+        try {
+            KiCadImportResult result = api.importKiCad(snapshot.id(), new KiCadImport(snapshot.revision(), content));
+            snapshot = result.result().snapshot();
+            return result;
+        } catch (ConnectorException e) {
+            if ("REVISION_CONFLICT".equals(e.error().code())) {
+                snapshot = api.project(snapshot.id());
+            }
+            throw e;
+        }
+    }
+
     private ChangeResult step(boolean undo) {
         try {
             var request = new HistoryStep(snapshot.revision());

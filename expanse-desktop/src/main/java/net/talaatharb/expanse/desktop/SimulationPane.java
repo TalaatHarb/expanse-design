@@ -65,6 +65,7 @@ final class SimulationPane {
         var controls = new VBox(8, form, zeroInitial, new Label("Switch events"), switchEvents, run, saveChart,
                 new Separator(), new Label("Waveforms"), new ScrollPane(seriesChoices));
         controls.setPadding(new Insets(8));
+        controls.getStyleClass().add("side-panel");
         controls.setPrefWidth(280);
 
         var quantity = new TableColumn<String[], String>("Quantity");

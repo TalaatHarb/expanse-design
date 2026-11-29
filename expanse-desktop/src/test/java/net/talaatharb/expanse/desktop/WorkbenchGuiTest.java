@@ -234,8 +234,35 @@ class WorkbenchGuiTest extends FxRobot {
         settle();
         try (var files = Files.list(fab)) {
             assertThat(files.map(f -> f.getFileName().toString()))
-                    .hasSize(10).anyMatch(n -> n.endsWith(".drl")).anyMatch(n -> n.endsWith("-BOM.csv"));
+                    .hasSize(12).anyMatch(n -> n.endsWith(".drl")).anyMatch(n -> n.endsWith("-BOM.csv"))
+                    .anyMatch(n -> n.endsWith(".gbrjob")).anyMatch(n -> n.endsWith("-netlist.ipc"));
         }
+
+        Path zip = temp.resolve("board-fab");
+        WorkbenchApplication.fileDialog = save -> zip.toFile();
+        menuItem("Fabrication zip (.zip)...");
+        settle();
+        try (var archive = new java.util.zip.ZipFile(temp.resolve("board-fab.zip").toFile())) {
+            assertThat(archive.size()).isEqualTo(12);
+        }
+
+        Path kicad = temp.resolve("board.kicad_pcb");
+        WorkbenchApplication.fileDialog = save -> kicad.toFile();
+        menuItem("KiCad board (.kicad_pcb)...");
+        settle();
+        assertThat(Files.readString(kicad)).startsWith("(kicad_pcb").contains("(segment", "(zone");
+        var routed = project().board().traces();
+        clickOn("#pcb-delete-all-traces");
+        clickButton("Yes");
+        settle();
+        assertThat(project().board().traces()).isEmpty();
+        menuItem("Import KiCad board layout...");
+        settle();
+        assertThat(project().board().traces()).usingRecursiveComparison()
+                .withComparatorForType((Double a, Double b) -> Math.abs(a - b) < 1e-5 ? 0 : Double.compare(a, b),
+                        Double.class)
+                .isEqualTo(routed);
+        assertThat(status()).contains("Imported KiCad board");
 
         Path spice = temp.resolve("board.cir");
         WorkbenchApplication.fileDialog = save -> spice.toFile();
@@ -246,6 +273,26 @@ class WorkbenchGuiTest extends FxRobot {
         interact(() -> lookup(".tab-pane").queryAs(TabPane.class).getSelectionModel().select(3));
         settle();
         assertThat(status()).doesNotContainIgnoringCase("error");
+        assertThat(project().board().placements()).allSatisfy(p -> assertThat(p.legend()).isNotEmpty());
+
+        Path obj = temp.resolve("board-model.obj");
+        WorkbenchApplication.fileDialog = save -> obj.toFile();
+        clickButton("Export model...");
+        settle();
+        assertThat(Files.readString(obj)).contains("mtllib board-model.mtl", "o R1_body", "usemtl ");
+        assertThat(Files.readString(temp.resolve("board-model.mtl"))).contains("newmtl ", "Kd ");
+        Path stl = temp.resolve("board-model.stl");
+        WorkbenchApplication.fileDialog = save -> stl.toFile();
+        menuItem("Export 3D model...");
+        settle();
+        assertThat(Files.size(stl)).isGreaterThan(84).satisfies(size -> assertThat((size - 84) % 50).isZero());
+        Path render = temp.resolve("board-render.png");
+        WorkbenchApplication.fileDialog = save -> render.toFile();
+        clickButton("Save render...");
+        settle();
+        var image = javax.imageio.ImageIO.read(render.toFile());
+        assertThat(image.getWidth()).isGreaterThan(100);
+        WorkbenchApplication.fileDialog = save -> spice.toFile();
 
         menuItem("Import SPICE netlist...");
         if (lookup(button("Don't save")).tryQuery().isPresent()) {
@@ -426,7 +473,11 @@ class WorkbenchGuiTest extends FxRobot {
 
     private void menuItem(String text) throws Exception {
         var item = lookup(".menu-bar").queryAs(javafx.scene.control.MenuBar.class).getMenus().stream()
-                .flatMap(m -> m.getItems().stream()).filter(i -> text.equals(i.getText())).findFirst().orElseThrow();
+                .flatMap(m -> m.getItems().stream())
+                .flatMap(i -> i instanceof javafx.scene.control.Menu sub
+                        ? java.util.stream.Stream.concat(java.util.stream.Stream.of(i), sub.getItems().stream())
+                        : java.util.stream.Stream.of(i))
+                .filter(i -> text.equals(i.getText())).findFirst().orElseThrow();
         // runLater, not interact: the action may open a modal confirmation that the test answers afterwards
         javafx.application.Platform.runLater(item::fire);
         WaitForAsyncUtils.waitForFxEvents();

@@ -54,7 +54,7 @@ class McpContractTest {
                         """);
                 JsonNode discovered = mapper.readTree(reads.submit(reader::readLine).get(10, TimeUnit.SECONDS));
                 JsonNode tools = discovered.path("result").path("tools");
-                assertThat(tools.size()).isEqualTo(27);
+                assertThat(tools.size()).isEqualTo(28);
                 for (JsonNode tool : tools) {
                     assertThat(tool.path("name").asText()).doesNotContain("place", "apply", "connect", "delete", "create");
                     boolean liveSession = tool.path("name").asText().startsWith("simulation.live_")
@@ -94,7 +94,7 @@ class McpContractTest {
         assertThat(tools).containsKeys("project.apply_changes", "schematic.place_component", "pcb.route",
                         "project.undo", "project.redo", "project.get_history", "schematic.draw_wire", "parts.define",
                         "parts.list")
-                .doesNotContainKeys("project.delete", "schematic.delete_component");
+                .doesNotContainKeys("project.delete", "schematic.delete_component", "pcb.import_kicad");
         assertThat(tools.get("project.apply_changes").tool().annotations().destructiveHint()).isTrue();
         assertThat(tools.get("schematic.place_component").tool().annotations().readOnlyHint()).isFalse();
 
@@ -219,6 +219,36 @@ class McpContractTest {
         assertThat(full.path("data").path("shapes")).hasSize(1);
         assertThat(call(mapper, tools, "pcb.export_artwork", Map.of("projectId", project.toString(),
                 "layers", List.of("inner-1"))).path("code").asText()).isEqualTo("INVALID_ARGUMENT");
+    }
+
+    @Test
+    void boardFileToolsExportFormatsAndImportKiCadOnlyWhenDestructiveEditsAreAllowed() throws Exception {
+        var mapper = JsonMapper.builder().build();
+        var api = mock(WorkbenchApi.class);
+        UUID project = UUID.fromString("00000000-0000-0000-0000-000000000005");
+        when(api.exportBoard(project, "kicad")).thenReturn(new BoardExportView(project, 3, "kicad", "b.kicad_pcb",
+                "application/x-kicad-pcb", false, "(kicad_pcb)"));
+        var tools = byName(new WorkbenchTools(api, mapper, McpPolicy.readOnly()).specifications());
+        assertThat(tools.get("pcb.export_file").tool().annotations().readOnlyHint()).isTrue();
+        var full = call(mapper, tools, "pcb.export_file", Map.of("projectId", project.toString(), "format", "kicad"));
+        assertThat(full.path("data").path("content").asText()).isEqualTo("(kicad_pcb)");
+        var brief = call(mapper, tools, "pcb.export_file", Map.of("projectId", project.toString(), "format", "kicad",
+                "includeContent", false));
+        assertThat(brief.path("data").path("characters").asInt()).isEqualTo(11);
+        assertThat(brief.path("data").has("content")).isFalse();
+        assertThat(call(mapper, tools, "pcb.export_file", Map.of("projectId", project.toString(), "format",
+                "eagle")).path("code").asText()).isEqualTo("INVALID_ARGUMENT");
+
+        var change = new ChangeResult(project, 3, 4, true, List.of("Imported KiCad board"), List.of(), List.of(),
+                null);
+        when(api.importKiCad(project, new KiCadImport(3, "(kicad_pcb)")))
+                .thenReturn(new KiCadImportResult(change, 2, 1, 0, 0, 0, List.of("Skipped U9")));
+        var destructive = byName(new WorkbenchTools(api, mapper, McpPolicy.full()).specifications());
+        assertThat(destructive.get("pcb.import_kicad").tool().annotations().destructiveHint()).isTrue();
+        var imported = call(mapper, destructive, "pcb.import_kicad", Map.of("projectId", project.toString(),
+                "expectedRevision", 3, "content", "(kicad_pcb)"));
+        assertThat(imported.path("data").path("result").path("revision").asLong()).isEqualTo(4);
+        assertThat(imported.path("data").path("warnings").get(0).asText()).isEqualTo("Skipped U9");
     }
 
     @Test

@@ -136,12 +136,10 @@ public final class ArtworkRenderer {
                 Component component = project.component(placement.componentId());
                 Rect r = PcbGeometry.courtyard(component, placement);
                 if (r.width() > 0 && r.height() > 0) {
-                    double x0 = r.centerX() - r.width() / 2;
-                    double y0 = r.centerY() - r.height() / 2;
-                    double x1 = r.centerX() + r.width() / 2;
                     double y1 = r.centerY() + r.height() / 2;
-                    shapes.add(paper.line(List.of(new Point(x0, y0), new Point(x1, y0), new Point(x1, y1),
-                            new Point(x0, y1), new Point(x0, y0)), width, negative));
+                    for (List<Point> stroke : FootprintLegend.strokes(component, placement)) {
+                        shapes.add(paper.line(stroke, width, negative));
+                    }
                     double h = FabricationExporter.REFERENCE_HEIGHT_MM;
                     for (List<Point> stroke : StrokeFont.strokes(component.reference(), r.centerX(),
                             y1 + h * 0.8, h, 0, false)) {

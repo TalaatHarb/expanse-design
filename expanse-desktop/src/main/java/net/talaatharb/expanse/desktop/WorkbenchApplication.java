@@ -146,6 +146,9 @@ public final class WorkbenchApplication extends Application implements Workbench
         assembly = new AssemblyPane(this);
         tabs.getTabs().setAll(tab("Schematic", schematic.node()), tab("Simulation", simulation.node()),
                 tab("PCB", pcb.node()), tab("3D", assembly.node()));
+        for (var pane : List.of(schematic.node(), simulation.node(), pcb.node(), assembly.node())) {
+            Icons.decorate((javafx.scene.Parent) pane);
+        }
         tabs.getSelectionModel().selectedIndexProperty().addListener((o, old, now) -> {
             pcb.setActive(now.intValue() == 2);
             assembly.setActive(now.intValue() == 3);
@@ -162,10 +165,17 @@ public final class WorkbenchApplication extends Application implements Workbench
                 healthLabel);
         statusBar.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         statusBar.setPadding(new Insets(3, 8, 3, 8));
+        statusBar.getStyleClass().add("status-bar");
         root = new BorderPane(tabs);
-        root.setTop(menuBar());
+        var menuBar = menuBar();
+        Icons.decorate(menuBar);
+        undoItem.setGraphic(Icons.icon("mdi2u-undo"));
+        redoItem.setGraphic(Icons.icon("mdi2r-redo"));
+        root.setTop(menuBar);
         root.setBottom(statusBar);
         var scene = new Scene(root, 1400, 900);
+        scene.getStylesheets().add(WorkbenchApplication.class.getResource("workbench.css").toExternalForm());
+        stage.getIcons().setAll(AppIcon.images());
         scene.getAccelerators().put(KeyCombination.keyCombination("Shortcut+Shift+Z"), () -> step(false));
         stage.setScene(scene);
         updateHistory(null);
@@ -327,6 +337,7 @@ public final class WorkbenchApplication extends Application implements Workbench
     private static Tab tab(String name, javafx.scene.Node content) {
         var tab = new Tab(name, content);
         tab.setClosable(false);
+        Icons.decorate(tab);
         return tab;
     }
 
@@ -362,6 +373,15 @@ public final class WorkbenchApplication extends Application implements Workbench
         var importSpice = item("Import SPICE netlist...", null, this::importSpice);
         var exportSpice = item("Export SPICE netlist...", null, this::exportSpice);
         var exportFabrication = item("Export fabrication files...", null, this::exportFabrication);
+        var boardFiles = new Menu("Export board as", null,
+                item("KiCad board (.kicad_pcb)...", null, () -> exportBoard("kicad", "KiCad board", "*.kicad_pcb")),
+                item("DXF drawing (.dxf)...", null, () -> exportBoard("dxf", "DXF drawing", "*.dxf")),
+                item("IPC-D-356 netlist (.ipc)...", null, () -> exportBoard("ipc356", "IPC-D-356 netlist", "*.ipc")),
+                item("Gerber job file (.gbrjob)...", null, () -> exportBoard("gbrjob", "Gerber job", "*.gbrjob")),
+                item("Fabrication zip (.zip)...", null,
+                        () -> exportBoard("fabrication-zip", "Zip archive", "*.zip")));
+        boardFiles.setId("menu-export-board");
+        var importKiCad = item("Import KiCad board layout...", null, this::importKiCad);
         var artwork = item("Print PCB artwork...", "Shortcut+P", () -> {
             if (current != null) {
                 pcb.openArtwork();
@@ -374,8 +394,17 @@ public final class WorkbenchApplication extends Application implements Workbench
         });
         var chartImage = item("Export chart image...", null, () -> ImageExport.save(stage, this,
                 "Save chart image", current == null ? "chart" : current.name() + "-chart", simulation::chartImage));
+        var modelFile = item("Export 3D model...", null, () -> assembly.exportModel());
+        var modelRender = item("Export 3D render...", null, () -> {
+            if (current != null) {
+                tabs.getSelectionModel().select(3);
+                // let the 3D view lay out before it is snapshotted
+                Platform.runLater(assembly::saveRender);
+            }
+        });
         var file = new Menu("File", null, newProject, fromSample, open, openServer, new SeparatorMenuItem(), save, saveAs,
-                new SeparatorMenuItem(), importSpice, exportSpice, exportFabrication, schematicImage, chartImage,
+                new SeparatorMenuItem(), importSpice, exportSpice, importKiCad, exportFabrication, boardFiles,
+                schematicImage, chartImage, modelFile, modelRender,
                 artwork, new SeparatorMenuItem(), reload, close, new SeparatorMenuItem(), settings, new SeparatorMenuItem(), exit);
 
         var cut = item("Cut", "Shortcut+X", () -> clipboard(TextInputControl::cut, schematic::cut));
@@ -970,6 +999,66 @@ public final class WorkbenchApplication extends Application implements Workbench
             long errors = fabrication.findings().stream().filter(f -> f.severity().equals("ERROR")).count();
             status("Wrote " + fabrication.files().size() + " fabrication files to " + directory
                     + (errors == 0 ? "" : " \u2014 the board still has " + errors + " DRC error(s)"));
+        });
+    }
+
+    /** Saves the board in a standard format; binary exports (the zip) arrive base64 encoded. */
+    private void exportBoard(String format, String description, String extension) {
+        if (current == null) {
+            return;
+        }
+        var chooser = new FileChooser();
+        chooser.setTitle("Export " + description);
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(description, extension));
+        String suffix = extension.substring(1);
+        chooser.setInitialFileName(fileBase() + (format.equals("fabrication-zip") ? "-fabrication"
+                : format.equals("ipc356") ? "-netlist" : "") + suffix);
+        File file = fileDialog != null ? fileDialog.choose(true) : chooser.showSaveDialog(stage);
+        if (file == null) {
+            return;
+        }
+        Path path = file.getName().contains(".") ? file.toPath() : file.toPath().resolveSibling(file.getName() + suffix);
+        UUID id = current.id();
+        run(() -> {
+            var export = api.exportBoard(id, format);
+            byte[] bytes = export.base64() ? java.util.Base64.getDecoder().decode(export.content())
+                    : export.content().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            java.nio.file.Files.write(path, bytes);
+            return bytes.length;
+        }, size -> status("Exported " + path.getFileName() + " (" + size + " bytes)"));
+    }
+
+    /** Applies a KiCad layout to the open project: footprints by reference, copper by net name. Undo reverts it. */
+    private void importKiCad() {
+        if (current == null) {
+            return;
+        }
+        var chooser = new FileChooser();
+        chooser.setTitle("Import KiCad board layout");
+        chooser.getExtensionFilters().addAll(new FileChooser.ExtensionFilter("KiCad board", "*.kicad_pcb"),
+                new FileChooser.ExtensionFilter("All files", "*.*"));
+        File file = fileDialog != null ? fileDialog.choose(false) : chooser.showOpenDialog(stage);
+        if (file == null) {
+            return;
+        }
+        run(() -> {
+            String text = java.nio.file.Files.readString(file.toPath());
+            var result = session.importKiCad(text);
+            return java.util.Map.entry(result, state(result.result().diagnostics()));
+        }, imported -> {
+            publish(imported.getValue());
+            var result = imported.getKey();
+            status(result.result().changes().getFirst() + (result.warnings().isEmpty() ? ""
+                    : " (" + result.warnings().size() + " warning(s))"));
+            if (!result.warnings().isEmpty()) {
+                var alert = new Alert(Alert.AlertType.WARNING, String.join("\n", result.warnings()));
+                alert.setHeaderText("Some KiCad items were not imported");
+                alert.initOwner(stage);
+                alert.show();
+            }
+        }, failure -> {
+            run(() -> state(null), this::publish);
+            error(message(failure));
         });
     }
 

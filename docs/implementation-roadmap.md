@@ -192,6 +192,39 @@ without changing that user-authored plan.
 - [x] Renderer unit test, Feign and MCP contract tests and a GUI journey that
   checks the exported files.
 
+## R0l: implemented standard PCB exchange formats
+
+- [x] `KiCadExporter` (KiCad 8 `.kicad_pcb`: nets, footprints with pads, tracks,
+  vias, zones, outline, silkscreen text) and `KiCadImporter` on a small
+  `SExpression` parser: placements by reference (90-degree snapping), tracks and
+  arcs joined into traces, vias, zones and silk text by net name, outline origin;
+  unsupported content becomes warnings. Exported boards round-trip exactly.
+- [x] `DxfExporter` (R12, one layer per copper side, silk, outline and drills),
+  `IpcD356Writer` (IPC-D-356A netlist), `GerberJobWriter` (Gerber X2 job file);
+  fabrication output grows to 12 files and is also available as a deterministic zip.
+- [x] REST `GET /api/v1/projects/{id}/exports/{format}` and
+  `POST /api/v1/projects/{id}/import-kicad` (undoable, revision checked), Feign,
+  capability `pcb.exchange`, MCP `pcb.export_file` (read) and `pcb.import_kicad`
+  (destructive, 53 tools); desktop *File > Export board as* and *Import KiCad board layout...*.
+- [x] Unit tests (round trip, foreign board import, DXF/zip well-formedness),
+  Feign/MCP contract tests and a GUI journey exporting and re-importing a KiCad board.
+
+## R0m: implemented visual polish, silkscreen legend and 3D model export
+
+- [x] Ikonli Material Design 2 icons on menu items, toolbar buttons and tabs
+  (`Icons`, mapped by control text), symbol thumbnails in the part palette, a
+  `workbench.css` accent stylesheet and a drawn application icon.
+- [x] `FootprintLegend` (expanse-pcb): body graphics per footprint (courtyard,
+  axial body and leads, cathode band, circles, TO-92, DIP notch, pin-1 dot, "+"
+  marks) clipped clear of pads; used by Gerber silk, artwork, DXF, KiCad export,
+  `PlacementView.legend` and the PCB view's top silkscreen layer.
+- [x] `AssemblyMeshExporter` (expanse-assembly): closed outward-wound meshes for
+  box/cylinder/axial solids, binary STL and OBJ + MTL; formats `stl`, `obj`, `mtl`
+  on the board export endpoint and MCP `pcb.export_file`; desktop *Export model...*
+  and *Save render...* (PNG snapshot of the 3D view).
+- [x] Unit tests (legend clearance/rotation, mesh volume/orientation, STL/OBJ
+  structure), server contract checks and a GUI journey exporting OBJ/STL/PNG.
+
 ## R0b: complete the foundation release gate
 
 1. Extend the GUI journeys to PCB routing and 3D (schematic journeys exist) and

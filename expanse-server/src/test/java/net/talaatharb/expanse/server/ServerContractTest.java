@@ -123,8 +123,9 @@ class ServerContractTest {
         assertThat(client.analyzeBoard(project.id()).airwires()).isEmpty();
 
         var fabrication = client.fabrication(project.id());
-        assertThat(fabrication.files()).hasSize(10).extracting(FabricationFileView::name)
-                .contains("Divider_fab-F_Cu.gbr", "Divider_fab.drl", "Divider_fab-BOM.csv");
+        assertThat(fabrication.files()).hasSize(12).extracting(FabricationFileView::name)
+                .contains("Divider_fab-F_Cu.gbr", "Divider_fab.drl", "Divider_fab-BOM.csv", "Divider_fab-netlist.ipc",
+                        "Divider_fab-job.gbrjob");
         assertThat(fabrication.findings()).noneMatch(f -> f.severity().equals("ERROR"));
 
         var artwork = client.artwork(project.id(), new ArtworkRequest(List.of("top-copper", "outline"), true,
@@ -136,6 +137,51 @@ class ServerContractTest {
         assertThatThrownBy(() -> client.artwork(project.id(), new ArtworkRequest(List.of("inner"), null, null,
                 null, null))).isInstanceOfSatisfying(ConnectorException.class,
                 e -> assertThat(e.error().code()).isEqualTo("ARTWORK_INVALID_REQUEST"));
+
+        var zip = client.exportBoard(project.id(), "fabrication-zip");
+        assertThat(zip.base64()).isTrue();
+        assertThat(zip.fileName()).isEqualTo("Divider_fab-fabrication.zip");
+        int entries = 0;
+        try (var in = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(
+                java.util.Base64.getDecoder().decode(zip.content())))) {
+            while (in.getNextEntry() != null) {
+                entries++;
+            }
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+        assertThat(entries).isEqualTo(12);
+        assertThat(client.exportBoard(project.id(), "dxf").content()).contains("AC1009", "F_CU").endsWith("EOF\n");
+        var stl = client.exportBoard(project.id(), "stl");
+        assertThat(stl.base64()).isTrue();
+        assertThat(stl.fileName()).endsWith("-3d.stl");
+        byte[] mesh = java.util.Base64.getDecoder().decode(stl.content());
+        assertThat(mesh.length - 84).isPositive().isEqualTo(50 * java.nio.ByteBuffer.wrap(mesh, 80, 4)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt());
+        var obj = client.exportBoard(project.id(), "obj");
+        assertThat(obj.content()).contains("mtllib " + obj.fileName().replace(".obj", ".mtl"), "o Board_board", "f ");
+        assertThat(client.exportBoard(project.id(), "mtl").content()).contains("newmtl c_1b5e20");
+        assertThatThrownBy(() -> client.exportBoard(project.id(), "eagle")).isInstanceOfSatisfying(
+                ConnectorException.class, e -> assertThat(e.error().code()).isEqualTo("EXPORT_UNKNOWN_FORMAT"));
+
+        var kicad = client.exportBoard(project.id(), "kicad");
+        assertThat(kicad.base64()).isFalse();
+        assertThat(kicad.content()).startsWith("(kicad_pcb").contains("(net 1 \"VIN\")");
+        long before = kicad.revision();
+        var cleared = client.applyChanges(project.id(), new ChangeSet(before, applied.snapshot().board().traces()
+                .stream().<Operation>map(t -> new DeleteTraceOp(t.id())).toList()));
+        assertThat(cleared.snapshot().board().traces()).isEmpty();
+        var restored = client.importKiCad(project.id(), new KiCadImport(cleared.revision(), kicad.content()));
+        assertThat(restored.warnings()).isEmpty();
+        assertThat(restored.traces()).isEqualTo(board.traces().size());
+        assertThat(restored.result().snapshot().board().traces()).extracting(t -> t.id())
+                .containsExactlyElementsOf(board.traces().stream().map(t -> t.id()).toList());
+        assertThat(client.analyzeBoard(project.id()).airwires()).isEmpty();
+        assertThat(client.undo(project.id(), new HistoryStep(restored.result().revision())).snapshot().board()
+                .traces()).isEmpty();
+        assertThatThrownBy(() -> client.importKiCad(project.id(), new KiCadImport(restored.result().revision(),
+                "(kicad_pcb")))
+                .isInstanceOfSatisfying(ConnectorException.class, e -> assertThat(e.status()).isEqualTo(409));
 
         var spice = client.exportSpice(project.id());
         assertThat(spice.netlist()).startsWith("Divider fab\n").contains("V1 VIN 0 DC 5\n", "R1 VIN MID 1k\n",

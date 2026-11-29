@@ -25,6 +25,7 @@
         <testfx.version>4.0.18</testfx.version>
         <monocle.version>21.0.2</monocle.version>
         <springdoc.version>2.8.14</springdoc.version>
+        <ikonli.version>12.4.0</ikonli.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <expanse.source-revision>development</expanse.source-revision>
     </properties>
@@ -55,6 +56,8 @@
                 <type>pom</type><scope>import</scope>
             </dependency>
             <dependency><groupId>org.mapstruct</groupId><artifactId>mapstruct</artifactId><version>${mapstruct.version}</version></dependency>
+            <dependency><groupId>org.kordamp.ikonli</groupId><artifactId>ikonli-javafx</artifactId><version>${ikonli.version}</version></dependency>
+            <dependency><groupId>org.kordamp.ikonli</groupId><artifactId>ikonli-materialdesign2-pack</artifactId><version>${ikonli.version}</version></dependency>
             <dependency><groupId>org.springdoc</groupId><artifactId>springdoc-openapi-starter-webmvc-ui</artifactId><version>${springdoc.version}</version></dependency>
         </dependencies>
     </dependencyManagement>
