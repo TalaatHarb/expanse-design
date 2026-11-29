@@ -14,20 +14,20 @@ Java 21 is the minimum portable LTS target; development on Java 25 is supported.
 | --- | --- | --- |
 | expanse-domain | Immutable entities, identities, units, invariants | None |
 | expanse-dto | Transport records and input constraints | None |
-| expanse-library | Versioned built-in definitions (11 part kinds, pins, parameters, footprints, bodies) | Domain |
+| expanse-library | Versioned built-in definitions (39 parts: passives, sources, switches/buttons, diodes/LEDs, transistors, op-amp, logic gates/flip-flops, 74HC ICs, 555, buzzer, probes) with pins, parameters, footprints and bodies | Domain |
 | expanse-schematic | Placement and explicit connectivity edits | Domain |
 | expanse-validation | Pure, revision-specific electrical rule checks | Domain |
-| expanse-simulation | MNA circuit simulator (DC operating point, transient) and event-driven logic simulator | Domain |
-| expanse-pcb | Board editing, pad geometry, orthogonal routing, ratsnest and DRC | Domain |
-| expanse-assembly | Parametric 3D bodies from the board and mechanical checks | Domain, PCB |
-| expanse-application | Use cases, change-set engine, repository port, canonical JSON codec and migration | Feature modules, DTO |
+| expanse-simulation | MNA circuit simulator (DC operating point, transient), event-driven logic simulator, live (incremental) simulation, SPICE export and netlist parsing | Domain |
+| expanse-pcb | Board editing, pad geometry, routing and autorouting, vias, zones, silkscreen, ratsnest, DRC, fabrication, artwork and exchange formats (KiCad, DXF, IPC-D-356) | Domain |
+| expanse-assembly | Parametric 3D bodies from the board, mechanical checks, STL/OBJ mesh export | Domain, PCB |
+| expanse-application | Use cases, change-set engine, undo/redo history, sample projects, SPICE import, live simulation sessions, repository port, canonical JSON codec and migration | Feature modules, DTO |
 | expanse-persistence | JDBC adapter and Flyway migrations | Application |
 | expanse-api | Shared annotated HTTP interfaces | DTO |
 | expanse-api-web | Controllers and structured HTTP errors | API, application |
 | expanse-connector | OpenFeign client, credentials, timeouts, errors | API |
 | expanse-server | Spring Boot composition, HTTP security, DB configuration | Web adapter, persistence |
-| expanse-desktop | JavaFX shell: schematic, simulation, PCB and 3D views; project session and file save/open; STL/OBJ import | Connector |
-| expanse-mcp | Official Java SDK stdio server with policy-gated read/edit tools | Connector |
+| expanse-desktop | JavaFX shell: schematic (with live simulation), simulation, PCB and 3D views; part editor, settings, health indicator; project session and file save/open; image/artwork/model export; STL/OBJ import | Connector |
+| expanse-mcp | Official Java SDK stdio server with 52 policy-gated read, live, edit and destructive tools | Connector |
 
 The desktop and MCP bridge have **no dependency on server implementation,
 domain entities, application services, or database drivers**. Maven Enforcer
@@ -165,10 +165,11 @@ every part kind works end to end before selecting heavyweight engines:
   unpowered ICs driving X, contention resolving to X, and switches/resistors
   mapped to strong/weak connections. ERC adds output conflicts, floating or
   undriven inputs and unpowered ICs.
-- PCB: two-layer orthogonal routing between pads, ratsnest by minimum spanning
-  tree, outline/short/clearance/courtyard checks. No autorouter or fabrication
-  output.
-- 3D: boxes and cylinders derived from footprint bodies; the desktop renders them
+- PCB: two-layer routing between pads, vias, copper zones filled around foreign
+  copper with clearance, a grid A* autorouter (45-degree moves, via and turn
+  costs), ratsnest by minimum spanning tree, outline/short/clearance/courtyard
+  checks, and Gerber RS-274X/Excellon/BOM/pick-and-place fabrication output.
+- 3D: boxes, cylinders and axial bodies derived from footprint bodies; the desktop renders them
   with JavaFX 3D (camera rig after Oracle's "Building a 3D Sample Application"), using an orthographic `ParallelCamera` with zoom and depth compression on the camera so nothing clips.
   STL/OBJ files can be overlaid in the viewer through a `ModelImporter` adapter;
   a third-party importer (e.g. InteractiveMesh) can be added behind that
@@ -195,6 +196,8 @@ the `LOG` logger name. MapStruct generates `DesignViewMapper` (domain records to
 API views) with `unmappedTargetPolicy=ERROR`, so a new DTO field fails the build
 until it is mapped. The server adds Spring Boot Actuator (anonymous health/info
 only) and springdoc-openapi (Apache 2.0) for `/v3/api-docs` and Swagger UI.
+The desktop adds Ikonli (`ikonli-javafx` and the Material Design 2 pack, Apache
+2.0) for icons.
 These are initial family-level notes, not a completed redistribution review.
 
 CI records the source revision in manifests and archives runtime dependency

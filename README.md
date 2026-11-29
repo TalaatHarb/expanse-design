@@ -111,13 +111,14 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
   thumbnails in the part palette, a light accent stylesheet and an application icon.
 - **Persistence**: canonical JSON schema 0.6 (0.1-0.5 files migrate on open), H2 file
   or PostgreSQL storage, atomic file save with `.bak`, revision conflict detection.
-- **MCP**: 53 policy-gated tools over stdio, including transactional change sets
+- **MCP**: 52 policy-gated tools over stdio, including transactional change sets
   and live simulation sessions.
 
 All edits from the desktop, REST and MCP go through one transactional change-set
 engine: a batch of operations is previewed or applied as a single revision.
-Not yet implemented: hierarchy, graphical symbol/footprint drawing, SPICE
-transient/AC directives, STEP import.
+Not yet implemented: hierarchical sheets/labels, graphical symbol/footprint
+drawing, AC analysis and SPICE transient/AC directives, autosave/crash recovery,
+STEP import and true solid clearance, signed native installers.
 
 ## Downloads
 
@@ -348,14 +349,16 @@ When the desktop generated the token, use the contents of
 binding. Tokens must contain at least 32 URL-safe characters. MCP stdout contains
 only protocol messages; logs go to stderr.
 
-The bridge exposes 22 read-only tools (projects, samples, components, nets, library,
+The bridge exposes 23 read-only tools (projects, samples, components, nets, library,
 project parts, diagnostics, simulation, PCB board/analysis, 3D scene/checks,
-undo history, change preview, fabrication, printable artwork and SPICE export), 5 live simulation
+undo history, change preview, fabrication, board/3D file export, printable artwork and
+SPICE export), 5 live simulation
 tools (`simulation.live_start`, `live_state`, `live_input`, `live_control`,
-`live_stop`; available in every policy because they never modify the design), 22 editing tools
+`live_stop`; available in every policy because they never modify the design), 21 editing tools
 (`project.create`, `project.create_from_sample`, `project.apply_changes`, placement, wiring, drawn wires, net
 labels, part definitions, properties, board sync/placement/routing, vias, zones,
-autorouting, trace layers, silkscreen text, SPICE import, undo/redo) and 2 destructive tools. Policy
+autorouting, trace layers, silkscreen text, SPICE import, undo/redo) and 3 destructive tools
+(delete component, delete project, KiCad board import). Policy
 switches: `--expanse.mcp.allow-mutations=false` exposes only read and live tools;
 `--expanse.mcp.allow-destructive=true` additionally exposes deletes and lets
 `project.apply_changes` run destructive operations. Every tool carries MCP
@@ -379,7 +382,11 @@ migration, persistence, REST/Feign, concurrency, file-save, desktop session and
 model-import, local-runtime (token/embedded server), and stdio MCP contracts,
 plus automated desktop GUI journeys (TestFX, headless Monocle) that start the
 real local server and build, simulate, save and reopen a circuit, undo/redo,
-connect pins by net labels, and box-select/move/copy/paste/delete a group. Watch
+connect pins by net labels, box-select/move/copy/paste/delete a group, lay out,
+autoroute and pour a board and export fabrication/KiCad/SPICE/3D model/render files,
+re-import a KiCad layout, open a sample and work with layers and silkscreen text,
+drive a live simulation with buttons and switches, and export schematic/chart
+images and printable artwork. Watch
 them run on screen with:
 
 ```powershell
@@ -413,5 +420,5 @@ The GUI tests are skipped when the server jar has not been built. PostgreSQL int
   the project's own artifacts are never installed to a repository.
 
 Packaged desktop JARs are OS-specific because they include JavaFX natives; do not
-copy a Windows desktop JAR to Linux. Signed native installers and automated GUI
-acceptance coverage remain future work.
+copy a Windows desktop JAR to Linux. Signed native installers and a manual
+accessibility/rendering review remain future work.

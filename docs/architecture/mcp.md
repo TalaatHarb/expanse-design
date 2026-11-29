@@ -21,7 +21,7 @@ annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
 | --- | --- |
 | Read (23) | design.get_capabilities, project.list, project.list_samples, project.get_summary, project.get_snapshot, schematic.list_components, schematic.get_component, schematic.list_nets, schematic.get_net, library.search_components, parts.list, design.get_violations, simulation.run, pcb.get_board, pcb.get_analysis, assembly.get_scene, assembly.check, project.get_history, project.preview_changes, pcb.export_fabrication, pcb.export_artwork, pcb.export_file, simulation.export_spice |
 | Live session (5) | simulation.live_start, simulation.live_state (read-only), simulation.live_input, simulation.live_control, simulation.live_stop |
-| Edit (22) | project.create, project.create_from_sample, project.apply_changes, schematic.place_component, schematic.move_component, schematic.connect_pins, schematic.set_properties, schematic.draw_wire, schematic.place_net_label, parts.define, pcb.sync_board, pcb.place_footprint, pcb.route, pcb.add_via, pcb.add_zone, pcb.autoroute, pcb.set_trace_layer, pcb.add_text, project.import_spice, project.undo, project.redo |
+| Edit (21) | project.create, project.create_from_sample, project.apply_changes, schematic.place_component, schematic.move_component, schematic.connect_pins, schematic.set_properties, schematic.draw_wire, schematic.place_net_label, parts.define, pcb.sync_board, pcb.place_footprint, pcb.route, pcb.add_via, pcb.add_zone, pcb.autoroute, pcb.set_trace_layer, pcb.add_text, project.import_spice, project.undo, project.redo |
 | Destructive (3) | schematic.delete_component, project.delete, pcb.import_kicad |
 
 Tool input schemas are generated with the registrations and reject unknown
@@ -110,8 +110,11 @@ tool registration, destructive-operation flags, server-side authorization (the
 reader token cannot apply), and operational audit logging of caller role,
 project, revision and outcome.
 
+Every revision's document is stored, so `project.undo`/`project.redo` revert
+any MCP edit as a new revision.
+
 Still open: approvals bound to a specific preview (today a client decides whether
-to ask the user, guided by tool annotations), persisted change events and undo,
+to ask the user, guided by tool annotations), persisted change events,
 per-user identities, and an independent MCP client acceptance journey on Windows
 and Linux. Cancellation/progress, resources, prompts and Streamable HTTP are not
 implemented.

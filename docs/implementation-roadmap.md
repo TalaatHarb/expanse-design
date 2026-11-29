@@ -126,7 +126,7 @@ without changing that user-authored plan.
 - [x] Operations `set_trace_layer` (traces or a whole net), `add_board_text`,
   `update_board_text`, `delete_board_text` (31 operation types); MCP
   `pcb.set_trace_layer`, `pcb.add_text`, `project.list_samples`,
-  `project.create_from_sample` (45 tools).
+  `project.create_from_sample` (44 tools).
 - [x] Five (now six, see R0i) built-in sample projects (REST `GET /api/v1/samples`,
   `POST /api/v1/samples/{id}/projects`), seeded into an empty store at server
   start (`expanse.samples.seed`, default true); each validates, simulates and
@@ -175,7 +175,7 @@ without changing that user-authored plan.
   polling on a private thread, clickable switches/inputs and hold-to-press
   buttons, LED glow, buzzer waves, voltage-coloured wires and net read-outs,
   probe tags, alert badges, a rolling scope and event log; automatic restart
-  after edits. MCP `simulation.live_start/state/input/control/stop` (50 tools).
+  after edits. MCP `simulation.live_start/state/input/control/stop` (49 tools).
   Engine, service, Feign contract, MCP and GUI journey tests.
 
 ## R0k: implemented image export and printable PCB artwork
@@ -183,7 +183,7 @@ without changing that user-authored plan.
 - [x] `ArtworkRenderer`: selected layers (top/bottom copper, top/bottom silk,
   outline) as 1:1 primitives and SVG with mirror, negative, drill centre marks and
   margin; REST `POST /api/v1/projects/{id}/artwork` (read tokens allowed), Feign,
-  capability `pcb.artwork`, MCP `pcb.export_artwork` (51 tools).
+  capability `pcb.artwork`, MCP `pcb.export_artwork` (50 tools).
 - [x] Desktop artwork dialog with toner transfer / photoresist presets, live
   preview, 1:1 vector printing (portrait or landscape, refuses to shrink), SVG
   and DPI-tagged PNG export.
@@ -205,7 +205,7 @@ without changing that user-authored plan.
 - [x] REST `GET /api/v1/projects/{id}/exports/{format}` and
   `POST /api/v1/projects/{id}/import-kicad` (undoable, revision checked), Feign,
   capability `pcb.exchange`, MCP `pcb.export_file` (read) and `pcb.import_kicad`
-  (destructive, 53 tools); desktop *File > Export board as* and *Import KiCad board layout...*.
+  (destructive, 52 tools); desktop *File > Export board as* and *Import KiCad board layout...*.
 - [x] Unit tests (round trip, foreign board import, DXF/zip well-formedness),
   Feign/MCP contract tests and a GUI journey exporting and re-importing a KiCad board.
 
@@ -225,26 +225,40 @@ without changing that user-authored plan.
 - [x] Unit tests (legend clearance/rotation, mesh volume/orientation, STL/OBJ
   structure), server contract checks and a GUI journey exporting OBJ/STL/PNG.
 
+## Current state
+
+All R0a and R0c-R0m slices are implemented and covered by the `verify` build:
+39 library parts, schema 0.6, 31 change-set operation types, 52 MCP tools,
+op/transient/logic and live simulation, a two-layer PCB with autorouting,
+zones, silkscreen and fabrication/exchange/artwork exports, a 3D view with
+model and render export, and eight TestFX GUI journeys against the real local
+server. The remaining R0 work is the release gate below.
+
 ## R0b: complete the foundation release gate
 
-1. Extend the GUI journeys to PCB routing and 3D (schematic journeys exist) and
-   manually validate accessibility and rendering.
+1. Manually validate accessibility (keyboard-only use, focus order, contrast,
+   screen reader labels) and rendering on both first-class platforms. GUI
+   journeys already cover schematic, simulation, live simulation, PCB, 3D and
+   every export.
 2. Exercise an independent production MCP client on each supported OS. The
    existing wire-level protocol peer is a contract test, not that acceptance gate.
-3. Add graphical symbol/footprint drawing and hierarchical labels (wires,
+3. Add graphical symbol/footprint drawing and hierarchical sheets/labels (wires,
    net labels, multi-select, copy/paste, undo/redo and form-based part editing
    exist).
-4. Add autosave/recovery UX, asset manifests, general extension JSON, and
-   explicit import compatibility reports.
+4. Add autosave/crash recovery UX, asset manifests, general extension JSON, and
+   explicit compatibility reports for imports (KiCad and SPICE imports already
+   report unsupported content as warnings).
 5. Bind MCP approvals to specific previews, persist change events, and add
-   per-user identities and richer audit records.
-6. Add library authoring, more parts (Zeners, regulators, ICs) and explicit library
-   migration previews.
+   per-user identities and richer audit records (undo/redo of any edit exists).
+6. Add library authoring, more parts (Zeners, regulators, more ICs) and explicit
+   library migration previews.
 7. Introduce server-side component/net pagination and caching keyed to revision
    once project sizes warrant it.
 8. Produce signed native installers, full license/SBOM review, release notices,
    source provenance, and macOS feasibility evidence (unsigned portable/JAR
-   releases exist).
+   releases and a server Docker image exist).
+9. Verify KiCad, IPC-D-356 and Gerber output in the target tools and with a
+   fabricator (only structural and round-trip tests exist today).
 
 No R0 release claim should be made before these applicable exit criteria are
 verified on both first-class platforms.
@@ -254,19 +268,19 @@ verified on both first-class platforms.
 | Plan IDs | Current executable coverage | Remaining gap |
 | --- | --- | --- |
 | ARC-001 | Headless domain/application tests; client dependency bans | Broader architecture rules as modules grow |
-| PRJ-001/002 | JSON round-trip, 0.1→0.4 migration, undo/redo history, H2 reopen, future-schema rejection, desktop session open/save/conflict tests, GUI save/reopen journey | Remote-mode GUI journey |
+| PRJ-001/002 | JSON round-trip, 0.1→0.6 migration, undo/redo history, H2 reopen, future-schema rejection, desktop session open/save/conflict tests, GUI save/reopen journey | Remote-mode GUI journey |
 | PRJ-003 / XPL-002 | Atomic file save, retained backup, Unicode/spaced paths, dirty tracking | Interrupted-save fault injection, recovery UX |
-| SCH-001/002/004 | Change-set placement/move/wire/delete, validation purity, GUI journeys for place/wire/group move/copy/paste/delete/undo | Accessibility review |
-| SCH-003 | Co-located components never infer connectivity; wires and net labels drawn/merged/cleaned up with nets, 0.2→0.3→0.4 migration, GUI net-label journey | Hierarchical labels |
+| SCH-001/002/004 | Change-set placement/move/wire/delete, validation purity, GUI journeys for place/wire/group move/copy/paste/delete/undo and image export | Accessibility review |
+| SCH-003 | Co-located components never infer connectivity; wires and net labels drawn/merged/cleaned up with nets, 0.2→0.3→0.4 migration, GUI net-label journey | Hierarchical sheets and labels |
 | LIB-002 | Exact definition snapshot/version round-trip | Library update/migration workflow |
 | VAL-001/002 | Structured stable findings per part kind; unchanged revisions | More electrical rules |
-| SIM (R1) | Reference circuits: dividers, RC/RL transients, switch events, BJT/MOS operating points | Engine evaluation vs ngspice/Xyce, cancellation |
-| PCB (R2) | Sync/place/route, ratsnest, shorts/clearance/outline DRC; DRC-clean fixture | Autorouting, fabrication exports |
-| 3D (R3) | Body derivation, collisions/overhang, STL/OBJ importer tests | STEP import, true solid clearance |
-| MCP-001/005/006 | Stdio handshake, discovery under each policy, annotations, operation schema | Real-client OS acceptance |
-| MCP-003 | Shared change engine, stale-revision rejection, reader token cannot apply | Preview-bound approvals |
+| SIM (R1) | Reference circuits: dividers, RC/RL transients, switch events, BJT/MOS operating points, diode/LED, op-amp feedback (integrator, Schmitt, relaxation oscillator), 555 astable frequency, four-state logic and flip-flops, live sessions (engine, service, REST/MCP, GUI), SPICE export/import | AC analysis; engine evaluation vs ngspice/Xyce; cancellation |
+| PCB (R2) | Sync/place/route, vias, zone fill, autorouter, layer moves, silkscreen text and footprint legend, ratsnest, shorts/clearance/outline DRC; Gerber/drill/BOM/placement/IPC-D-356/job files, fabrication zip, DXF, KiCad export/import round trip, printable artwork; GUI layout/export journeys | Validation in KiCad and real fabricator output; footprint library breadth |
+| 3D (R3) | Body derivation, collisions/overhang, STL/OBJ importer tests, STL/OBJ/MTL export (closed outward meshes), GUI model and render export | STEP import/export, true solid clearance |
+| MCP-001/005/006 | Stdio handshake, discovery under each policy, annotations, operation schema (31 operation types) | Real-client OS acceptance |
+| MCP-003 | Shared change engine, stale-revision rejection, reader token cannot apply, undo/redo of any edit | Preview-bound approvals, persisted change events |
 | XPL-001 | CI configuration for Windows/Linux and Java 21/25 | CI results must be observed after push |
-| SEC-001 | Strict schema/size/identity checks and read-only token tests | General importers not yet implemented |
+| SEC-001 | Strict schema/size/identity checks, read-only token tests, SPICE and KiCad importers that reject or report unsupported content | Fuzzing of importers; general asset import |
 
 The PostgreSQL test is skipped unless `expanse.postgres.tests=true`; enabling it
 requires Docker and tests the same Flyway migration and compare-and-swap adapter.
