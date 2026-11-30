@@ -74,8 +74,10 @@ transaction durability; filesystem export additionally uses a sibling temporary
 file, backup, and atomic replacement. Unsupported atomic replacement is reported
 as an error, never silently downgraded.
 
-Flyway migration versions and JSON schema versions are separate. Schema `0.6`
-is current: it adds silkscreen texts (text, side, position, height, rotation) to
+Flyway migration versions and JSON schema versions are separate. Schema `0.7`
+is current: a sheet may have a `parentId` and a `symbol` (position and size on
+the parent; both or neither), and a net label may be a hierarchical `port`.
+`0.6` documents migrate unchanged (all sheets are roots). Schema `0.6` added silkscreen texts (text, side, position, height, rotation) to
 the board; strokes are derived from a built-in vector font, not stored. `0.5`
 documents migrate by adding an empty list. Schema `0.5` added vias (position, diameter, drill, net) and copper zones
 (net, layer, outline polygon, clearance) to the board; fills are derived, not
@@ -109,12 +111,16 @@ are namespaced library IDs plus explicit versions; instances embed an exact
 definition snapshot. Names, references, array positions, and coordinates are not
 electrical identities. Coordinates are explicit millimetres.
 
-A project has one or more sheets (a flat hierarchy). Components live on one
+A project has one or more sheets forming a tree (roots plus child sheets up to
+8 levels deep, single-instance: each child appears once, as a symbol on its
+parent, and nets keep their project-wide names). Components live on one
 sheet; nets are project-wide, so equal net labels on different sheets connect
 (global labels), while a wire may only join pins on its own sheet. Pins belong to
 at most one net. Connecting already-connected pins merges complete net memberships,
 preserving the first existing net ID in project order. Duplicate references,
-missing pins/sheets and duplicate IDs are rejected. Hierarchy is not inferred.
+missing pins/sheets, missing parents, cycles and duplicate IDs are rejected.
+Port labels on child sheets are shown as sheet pins on the parent symbol.
+Hierarchy is never inferred from names.
 Project parts may carry a drawn symbol whose pins map one-to-one to the part's pins. Validation is a pure query and does not advance revisions.
 Every successful edit advances the project revision once and immediately
 persists it. All edits (desktop, REST, MCP) are typed operations in a change set

@@ -886,13 +886,33 @@ public final class WorkbenchApplication extends Application implements Workbench
         if (update.presence() != null) {
             showPresence(update.presence());
             serverRevision = update.presence().revision();
-            if (serverRevision > current.revision() && serverRevision != notifiedRevision) {
-                notifiedRevision = serverRevision;
-                status("\"" + current.name() + "\" changed on the server (revision " + serverRevision
-                        + "); press F5 to reload");
+            if (serverRevision > current.revision()) {
+                // Every local edit is already on the server, so reloading loses nothing; it only waits for an
+                // in-progress gesture (wire, drag) or request to finish and is retried on the next poll.
+                if (pending == 0 && !schematic.interacting()) {
+                    autoRefresh(serverRevision);
+                } else if (serverRevision != notifiedRevision) {
+                    notifiedRevision = serverRevision;
+                    status("\"" + current.name() + "\" changed on the server (revision " + serverRevision
+                            + "); it reloads when you finish, or press F5");
+                }
             }
             updateTitle();
         }
+    }
+
+    /** Loads a newer server revision made by another window, user or MCP agent. */
+    private void autoRefresh(long revision) {
+        UUID id = current.id();
+        run(() -> {
+            session.reload();
+            return state(null);
+        }, state -> {
+            if (current != null && id.equals(current.id())) {
+                publish(state);
+                status("Reloaded revision " + state.snapshot().revision() + " from the server (changed elsewhere)");
+            }
+        }, failure -> status("Automatic reload of revision " + revision + " failed: " + message(failure)));
     }
 
     private void showPresence(net.talaatharb.expanse.dto.ApiModels.PresenceView presence) {

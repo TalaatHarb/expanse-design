@@ -40,7 +40,7 @@ arguments. Components, pins and nets accept UUIDs or readable selectors (`R1`,
 `ApiModels.Operation` subtypes, so REST, desktop and MCP cannot drift. Every edit
 requires `expectedRevision`; a stale revision fails with `REVISION_CONFLICT` and
 nothing is applied. Change results omit the full snapshot unless
-`includeSnapshot` is true; `simulation.run` (`op`, `transient` or `logic`)
+`includeSnapshot` is true; `simulation.run` (`op`, `transient`, `ac` or `logic`; `ac` takes `acSource`, `startFrequencyHz`, `stopFrequencyHz` and `pointsPerDecade`)
 down-samples waveforms and truncates logic transition lists (`maxPoints`,
 default 200), naming truncated nets in the warnings. Live tools work on
 server-side sessions (`/api/v1/live`), are exposed in every policy because they
@@ -61,6 +61,13 @@ the `add_sheet`, `rename_sheet`, `move_to_sheet` and `delete_sheet` (destructive
 operations manage them, and `schematic.draw_wire`/`schematic.place_net_label`
 take an optional `sheet` (ID or name) for free-ended wires and point labels.
 Nets are project-wide, so equal labels on different sheets connect.
+`add_sheet` with a `parent` creates a child sheet drawn on the parent as a sheet
+symbol (`xMm`, `yMm`, `widthMm`, `heightMm`; `move_sheet_symbol` moves or resizes
+it), and `delete_sheet` removes the whole subtree. A label placed with
+`port=true` on a child sheet is a hierarchical port and appears as a sheet pin
+(`SheetView.pins`); connect the parent with `draw_wire` from a pin with
+`net=<port net>`. The validator warns `SCH_PORT_UNCONNECTED` for ports with
+nothing outside the child's subtree.
 `parts.define` creates or updates a project part (`project.` ID
 prefix): `generic` parts are boxes ignored by simulation, while parts of a
 built-in kind must keep that kind's pin numbers and parameters and simulate like

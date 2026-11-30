@@ -40,7 +40,22 @@ public final class ApiModels {
     public record Summary(UUID id, String name, long revision, int components, int nets) {
     }
 
-    public record SheetView(UUID id, String name) {
+    /**
+     * A schematic sheet. A child sheet has a {@code parentId} and is drawn on its parent as {@code symbol}, whose
+     * {@code pins} are derived from the child's hierarchical ports (one per net). Root sheets have neither.
+     */
+    public record SheetView(UUID id, String name, UUID parentId, SheetSymbolView symbol, List<SheetPinView> pins) {
+        public SheetView(UUID id, String name) {
+            this(id, name, null, null, List.of());
+        }
+    }
+
+    /** The sheet symbol's top-left corner and size on the parent sheet. */
+    public record SheetSymbolView(PointView at, double widthMm, double heightMm) {
+    }
+
+    /** A sheet pin on the symbol edge ({@code side} left or right); wire a parent pin to {@code point} on {@code net}. */
+    public record SheetPinView(UUID netId, String net, PointView point, String side) {
     }
 
     public record PinView(UUID id, String number, String name, boolean required) {
@@ -63,9 +78,14 @@ public final class ApiModels {
 
     /** A net-name label on a pin ({@code pinId}) or at a free {@code point}; exactly one is set. */
     /** {@code sheetId} is the sheet the label is shown on. */
-    public record NetLabelView(UUID id, UUID pinId, PointView point, UUID sheetId) {
+    /** {@code port} marks a hierarchical port, shown as a sheet pin on the parent's sheet symbol. */
+    public record NetLabelView(UUID id, UUID pinId, PointView point, UUID sheetId, boolean port) {
+        public NetLabelView(UUID id, UUID pinId, PointView point, UUID sheetId) {
+            this(id, pinId, point, sheetId, false);
+        }
+
         public NetLabelView(UUID id, UUID pinId, PointView point) {
-            this(id, pinId, point, null);
+            this(id, pinId, point, null, false);
         }
     }
 
@@ -285,13 +305,14 @@ public final class ApiModels {
             @JsonSubTypes.Type(value = AddSheetOp.class, name = "add_sheet"),
             @JsonSubTypes.Type(value = RenameSheetOp.class, name = "rename_sheet"),
             @JsonSubTypes.Type(value = DeleteSheetOp.class, name = "delete_sheet"),
-            @JsonSubTypes.Type(value = MoveToSheetOp.class, name = "move_to_sheet")})
+            @JsonSubTypes.Type(value = MoveToSheetOp.class, name = "move_to_sheet"),
+            @JsonSubTypes.Type(value = MoveSheetSymbolOp.class, name = "move_sheet_symbol")})
     public sealed interface Operation permits PlaceOp, MoveOp, SetPropertiesOp, SetReferenceOp, DeleteComponentOp,
             ConnectOp, DisconnectOp, RenameNetOp, RenameProjectOp, SyncBoardOp, PlaceFootprintOp,
             UnplaceFootprintOp, SetBoardOp, RouteOp, AddTraceOp, DeleteTraceOp, DrawWireOp, DeleteWireOp,
             PlaceNetLabelOp, DeleteNetLabelOp, DefinePartOp, DeletePartOp, AddViaOp, DeleteViaOp, AddZoneOp,
             DeleteZoneOp, AutorouteOp, SetTraceLayerOp, AddBoardTextOp, UpdateBoardTextOp, DeleteBoardTextOp,
-            AddSheetOp, RenameSheetOp, DeleteSheetOp, MoveToSheetOp {
+            AddSheetOp, RenameSheetOp, DeleteSheetOp, MoveToSheetOp, MoveSheetSymbolOp {
         /** True when the operation removes user data and may need explicit approval. */
         default boolean destructive() {
             return false;
@@ -403,24 +424,49 @@ public final class ApiModels {
      * Labels a pin ({@code pin}) or a point ({@code xMm}/{@code yMm}) on {@code net} with {@code name}. The labelled
      * net is renamed to {@code name}, or merged into an existing net of that name, so equal labels connect pins
      * without wires, on the same or different sheets. An unconnected pin becomes a one-pin labelled net.
-     * {@code sheet} (ID or name) is where a point label is shown; it defaults to the first sheet.
+     * {@code sheet} (ID or name) is where a point label is shown; it defaults to the first sheet. {@code port} makes
+     * the label a hierarchical port of a child sheet, shown as a sheet pin on its symbol in the parent.
      */
     public record PlaceNetLabelOp(@NotBlank @Size(max = 200) String name, String pin, String net, Double xMm,
-                                  Double yMm, String sheet) implements Operation {
+                                  Double yMm, String sheet, Boolean port) implements Operation {
+        public PlaceNetLabelOp(String name, String pin, String net, Double xMm, Double yMm, String sheet) {
+            this(name, pin, net, xMm, yMm, sheet, null);
+        }
+
         public PlaceNetLabelOp(String name, String pin, String net, Double xMm, Double yMm) {
-            this(name, pin, net, xMm, yMm, null);
+            this(name, pin, net, xMm, yMm, null, null);
         }
     }
 
-    /** Adds an empty schematic sheet. Nets are project-wide: equal net labels connect pins across sheets. */
-    public record AddSheetOp(@NotBlank @Size(max = 200) String name) implements Operation {
+    /**
+     * Adds an empty schematic sheet. Nets are project-wide: equal net labels connect pins across sheets. With a
+     * {@code parent} (sheet ID or name) the sheet is a child drawn on the parent as a sheet symbol at
+     * {@code xMm}/{@code yMm} (default 20, 20) sized {@code widthMm} x {@code heightMm} (default 30 x 20).
+     */
+    public record AddSheetOp(@NotBlank @Size(max = 200) String name, String parent, Double xMm, Double yMm,
+                             Double widthMm, Double heightMm) implements Operation {
+        public AddSheetOp(String name) {
+            this(name, null, null, null, null, null);
+        }
+
+        public static AddSheetOp child(String name, String parent) {
+            return new AddSheetOp(name, parent, null, null, null, null);
+        }
+    }
+
+    /** Moves/resizes a child sheet's symbol on its parent; omitted values are kept. */
+    public record MoveSheetSymbolOp(@NotBlank String sheet, Double xMm, Double yMm, Double widthMm, Double heightMm)
+            implements Operation {
     }
 
     /** {@code sheet} is a sheet ID or name. */
     public record RenameSheetOp(@NotBlank String sheet, @NotBlank @Size(max = 200) String name) implements Operation {
     }
 
-    /** Deletes a sheet with its components and the wires and labels drawn on it; the last sheet cannot be deleted. */
+    /**
+     * Deletes a sheet and its nested child sheets with their components and the wires and labels drawn on them; the
+     * last root sheet cannot be deleted.
+     */
     public record DeleteSheetOp(@NotBlank String sheet) implements Operation {
         @Override
         public boolean destructive() {
@@ -554,12 +600,26 @@ public final class ApiModels {
     }
 
     /**
-     * analysis is {@code op}, {@code transient} (requires stopTimeS and timeStepS) or {@code logic} (event-driven
-     * digital simulation; requires stopTimeS, ignores timeStepS and zeroInitialConditions).
+     * analysis is {@code op}, {@code transient} (requires stopTimeS and timeStepS), {@code ac} (small-signal sweep
+     * from startFrequencyHz to stopFrequencyHz, default 1 Hz-1 MHz at 20 points per decade, with a 1 V stimulus on
+     * acSource, default the first voltage source) or {@code logic} (event-driven digital simulation; requires
+     * stopTimeS, ignores timeStepS and zeroInitialConditions).
      */
     public record SimulationRequest(@NotBlank String analysis, Double stopTimeS, Double timeStepS,
                                     Boolean zeroInitialConditions,
-                                    @Size(max = 100) List<@NotNull @Valid SwitchEventView> switchEvents) {
+                                    @Size(max = 100) List<@NotNull @Valid SwitchEventView> switchEvents,
+                                    @Size(max = 64) String acSource, Double startFrequencyHz,
+                                    Double stopFrequencyHz, Integer pointsPerDecade) {
+        public SimulationRequest(String analysis, Double stopTimeS, Double timeStepS, Boolean zeroInitialConditions,
+                                 List<SwitchEventView> switchEvents) {
+            this(analysis, stopTimeS, timeStepS, zeroInitialConditions, switchEvents, null, null, null, null);
+        }
+
+        public static SimulationRequest ac(String acSource, double startFrequencyHz, double stopFrequencyHz,
+                                           int pointsPerDecade) {
+            return new SimulationRequest("ac", null, null, null, null, acSource, startFrequencyHz, stopFrequencyHz,
+                    pointsPerDecade);
+        }
     }
 
     /** A net level change; level is {@code 0}, {@code 1}, {@code X} (unknown) or {@code Z} (undriven). */
@@ -569,6 +629,9 @@ public final class ApiModels {
     /**
      * Analog analyses fill voltages, currents and series; the logic analysis fills {@code logicLevels} (final level
      * per net) and {@code logicSeries} (transitions per net, starting at t = 0) and leaves the analog fields empty.
+     * The AC analysis fills nodeVoltages with the DC operating point it linearised around, names the stimulus in
+     * {@code acSource} and reports per-net {@code magnitudeDb} (20 log10 of the response to 1 V, i.e. the transfer
+     * function) and {@code phaseDeg} at each of {@code frequencyHz}.
      */
     public record SimulationReport(UUID projectId, long revision, String analysis, String engine, String models,
                                    Map<String, Double> nodeVoltages, Map<String, Map<String, Double>> pinCurrents,
@@ -576,7 +639,19 @@ public final class ApiModels {
                                    Map<String, List<Double>> voltageSeries, Map<String, List<Double>> currentSeries,
                                    Map<String, String> logicLevels,
                                    Map<String, List<LogicTransitionView>> logicSeries,
-                                   List<String> warnings, List<Diagnostic> diagnostics) {
+                                   List<String> warnings, List<Diagnostic> diagnostics, String acSource,
+                                   List<Double> frequencyHz, Map<String, List<Double>> magnitudeDb,
+                                   Map<String, List<Double>> phaseDeg) {
+        public SimulationReport(UUID projectId, long revision, String analysis, String engine, String models,
+                                Map<String, Double> nodeVoltages, Map<String, Map<String, Double>> pinCurrents,
+                                Map<String, Double> componentPower, List<Double> time,
+                                Map<String, List<Double>> voltageSeries, Map<String, List<Double>> currentSeries,
+                                Map<String, String> logicLevels, Map<String, List<LogicTransitionView>> logicSeries,
+                                List<String> warnings, List<Diagnostic> diagnostics) {
+            this(projectId, revision, analysis, engine, models, nodeVoltages, pinCurrents, componentPower, time,
+                    voltageSeries, currentSeries, logicLevels, logicSeries, warnings, diagnostics, null, List.of(),
+                    Map.of(), Map.of());
+        }
     }
 
     // ---- Live simulation (server-side loop, clients poll frames) ----

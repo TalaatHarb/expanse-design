@@ -36,7 +36,17 @@ import org.mapstruct.factory.Mappers;
 public interface DesignViewMapper {
     DesignViewMapper INSTANCE = Mappers.getMapper(DesignViewMapper.class);
 
-    SheetView sheet(Sheet sheet);
+    SheetSymbolView sheetSymbol(net.talaatharb.expanse.domain.Design.SheetSymbol symbol);
+
+    @Mapping(target = "point", source = "at")
+    SheetPinView sheetPin(net.talaatharb.expanse.domain.Design.SheetPin pin);
+
+    /** A sheet with its symbol's derived sheet pins. */
+    default SheetView sheet(Project project, Sheet sheet) {
+        return new SheetView(sheet.id(), sheet.name(), sheet.parentId(),
+                sheet.symbol() == null ? null : sheetSymbol(sheet.symbol()),
+                project.sheetPins(sheet.id()).stream().map(this::sheetPin).toList());
+    }
 
     PointView point(Point point);
 
@@ -57,7 +67,7 @@ public interface DesignViewMapper {
                 }).toList(),
                 net.labels().stream().map(l -> {
                     var view = label(l);
-                    return new NetLabelView(view.id(), view.pinId(), view.point(), project.sheetOf(l));
+                    return new NetLabelView(view.id(), view.pinId(), view.point(), project.sheetOf(l), l.port());
                 }).toList());
     }
 
@@ -164,7 +174,7 @@ public interface DesignViewMapper {
         var board = project.board();
         var fills = new ZoneFiller().fill(project);
         return new Snapshot(project.id(), project.name(), project.revision(),
-                project.sheets().stream().map(this::sheet).toList(),
+                project.sheets().stream().map(s -> sheet(project, s)).toList(),
                 project.components().stream().map(this::component).toList(),
                 project.nets().stream().map(n -> net(project, n)).toList(),
                 new BoardView(board.widthMm(), board.heightMm(), board.thicknessMm(), board.clearanceMm(),

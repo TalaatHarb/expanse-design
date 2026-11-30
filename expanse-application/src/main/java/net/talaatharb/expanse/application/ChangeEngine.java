@@ -266,16 +266,36 @@ public final class ChangeEngine {
                 UUID id = UUID.randomUUID();
                 Project next = editor.placeLabel(p, id, op.name(), onPin ? pin(p, op.pin()) : null,
                         onPin ? null : net(p, op.net()).id(), onPin ? null : new Point(op.xMm(), op.yMm()),
-                        onPin || blank(op.sheet()) ? null : sheet(p, op.sheet()).id());
+                        onPin || blank(op.sheet()) ? null : sheet(p, op.sheet()).id(),
+                        Boolean.TRUE.equals(op.port()));
                 created.add(new CreatedObject("net_label", op.name(), id));
-                changes.add("Labelled " + (onPin ? op.pin() : "net " + op.net()) + " as " + op.name());
+                changes.add("Labelled " + (onPin ? op.pin() : "net " + op.net()) + " as "
+                        + (Boolean.TRUE.equals(op.port()) ? "port " : "") + op.name());
                 yield next;
             }
             case AddSheetOp op -> {
                 UUID id = UUID.randomUUID();
                 created.add(new CreatedObject("sheet", op.name(), id));
-                changes.add("Added sheet " + op.name());
-                yield editor.addSheet(p, id, op.name());
+                if (blank(op.parent())) {
+                    Design.require(op.xMm() == null && op.yMm() == null && op.widthMm() == null
+                            && op.heightMm() == null, "A root sheet has no sheet symbol; give a parent");
+                    changes.add("Added sheet " + op.name());
+                    yield editor.addSheet(p, id, op.name());
+                }
+                var parent = sheet(p, op.parent());
+                var symbol = new Design.SheetSymbol(new Point(or(op.xMm(), 20), or(op.yMm(), 20)),
+                        or(op.widthMm(), 30), or(op.heightMm(), 20));
+                changes.add("Added sheet " + op.name() + " under " + parent.name());
+                yield editor.addSheet(p, id, op.name(), parent.id(), symbol);
+            }
+            case MoveSheetSymbolOp op -> {
+                var sheet = sheet(p, op.sheet());
+                Design.require(sheet.symbol() != null, "Sheet " + sheet.name() + " is a root sheet without a symbol");
+                var old = sheet.symbol();
+                var symbol = new Design.SheetSymbol(new Point(or(op.xMm(), old.at().xMm()), or(op.yMm(), old.at().yMm())),
+                        or(op.widthMm(), old.widthMm()), or(op.heightMm(), old.heightMm()));
+                changes.add("Moved sheet symbol of " + sheet.name());
+                yield editor.moveSheetSymbol(p, sheet.id(), symbol);
             }
             case RenameSheetOp op -> {
                 var sheet = sheet(p, op.sheet());
@@ -284,8 +304,11 @@ public final class ChangeEngine {
             }
             case DeleteSheetOp op -> {
                 var sheet = sheet(p, op.sheet());
-                long count = p.components().stream().filter(c -> c.sheetId().equals(sheet.id())).count();
-                changes.add("Deleted sheet " + sheet.name() + (count > 0 ? " and its " + count + " component(s)" : ""));
+                var doomed = new java.util.HashSet<>(p.subtree(sheet.id()));
+                long count = p.components().stream().filter(c -> doomed.contains(c.sheetId())).count();
+                changes.add("Deleted sheet " + sheet.name()
+                        + (doomed.size() > 1 ? " with " + (doomed.size() - 1) + " child sheet(s)" : "")
+                        + (count > 0 ? " and " + count + " component(s)" : ""));
                 yield editor.deleteSheet(p, sheet.id());
             }
             case MoveToSheetOp op -> {

@@ -1337,7 +1337,7 @@
   } ],
   "parts" : [ ],
   "revision" : 2,
-  "schemaVersion" : "0.6",
+  "schemaVersion" : "0.7",
   "sheets" : [ {
     "id" : "d8fe7fad-ad60-4bce-8a41-f159b984ec02",
     "name" : "Main"

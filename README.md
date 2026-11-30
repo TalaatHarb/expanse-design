@@ -15,7 +15,7 @@ followed through every view of the workbench:
   </tr>
   <tr>
     <td align="center"><b>Schematic</b>: place parts, wire pins, edit values, run ERC</td>
-    <td align="center"><b>Simulation</b>: DC operating point, transient and logic analyses</td>
+    <td align="center"><b>Simulation</b>: DC operating point, transient, AC and logic analyses</td>
   </tr>
   <tr>
     <td width="50%"><a href="img/PCB.PNG"><img src="img/PCB.PNG" alt="Two-layer PCB of the 555 blinker with silkscreen component outlines, top and mirrored bottom silkscreen text, layer toggles and a clean design rule check"></a></td>
@@ -46,6 +46,11 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
 - **Multi-sheet schematics**: add, rename and delete sheets and move parts between
   them (*Sheets* menu and selector). Nets are project-wide: equal net labels on
   different sheets connect, and labels of nets that span sheets are drawn purple.
+- **Hierarchical sheets**: *Sheets > Add child sheet...* nests a sheet (up to 8 levels) and
+  draws it on its parent as a sheet symbol; double-click the symbol to open the child and
+  *Open parent sheet* to go back. Net labels marked *Hierarchical port* on the child become
+  the symbol's pins; click a sheet pin, then a pin, to wire the parent to the port. Deleting
+  a sheet deletes its child sheets. Nets stay project-wide (single-instance hierarchy).
 - **Keyboard and screen readers**: Page Up/Down cycle through parts, arrow keys
   nudge the selection (Shift: four steps), R/Delete/S/P/W/L/F shortcuts, menu
   mnemonics (Alt+F/E/D/H), and the schematic, PCB and scope canvases describe
@@ -64,7 +69,8 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
 - **Undo/redo** (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z) for every edit, from the desktop,
   REST or MCP; each step is a new revision so other clients see it.
 - **Simulation**: in-house MNA engine (DC operating point and transient with
-  switch events); node voltages, pin currents, power and waveforms. Diodes and
+  switch events, and a small-signal AC sweep around the operating point with
+  magnitude in dB and phase per net); node voltages, pin currents, power and waveforms. Diodes and
   LEDs use a Shockley model (LED saturation current derived from its forward
   voltage); op-amps have a tanh-limited open-loop gain to their supply rails and
   work in negative and positive feedback (amplifiers, integrators, log amps,
@@ -124,14 +130,15 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
   `exports/stl|obj|mtl`, MCP `pcb.export_file`) or of the current view as a PNG render.
 - **Look and feel**: Material Design icons (Ikonli) on menus, toolbars and tabs, symbol
   thumbnails in the part palette, a light accent stylesheet and an application icon.
-- **Persistence**: canonical JSON schema 0.6 (0.1-0.5 files migrate on open), H2 file
+- **Persistence**: canonical JSON schema 0.7 (0.1-0.6 files migrate on open), H2 file
   or PostgreSQL storage, atomic file save with `.bak`, revision conflict detection.
 - **MCP**: 63 policy-gated tools over stdio, including transactional change sets,
   live simulation sessions and review comments.
 - **Collaboration**: every revision records its author and a change summary (*Design > Project
   activity*), review comments pinned to components or the whole project with replies and resolve
-  (*Design > Comments*, badges on the schematic), and presence (who has the project open) with a
-  "server has a newer revision" hint. Always on for remote servers; opt-in locally in *File > Settings*.
+  (*Design > Comments*, badges on the schematic), and presence (who has the project open). Changes
+  made elsewhere (another user, window or MCP agent) reload automatically within ~10 s once you
+  are not in the middle of a wire, drag or request. Always on for remote servers; opt-in locally in *File > Settings*.
 - **Security**: static owner/reader bearer tokens by default (zero setup locally), or opt-in
   OIDC/OAuth2 (Keycloak or any OpenID Connect provider) for shared servers: browser sign-in with
   PKCE in the desktop, client credentials for the MCP bridge, and a stable principal ID per user
@@ -139,9 +146,9 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
 
 All edits from the desktop, REST and MCP go through one transactional change-set
 engine: a batch of operations is previewed or applied as a single revision.
-Not yet implemented: nested hierarchical sheet symbols, AC analysis and SPICE
-transient/AC directives, STEP import and true solid clearance, signed native
-installers, per-project authorization and sharing.
+Not yet implemented: multi-instance (reused) hierarchical blocks, SPICE
+transient/AC directives, STEP import and true solid clearance, and signed native
+installers.
 
 ## Downloads
 
@@ -243,9 +250,11 @@ Override the data directory with `EXPANSE_DATA_DIR` or desktop
 - **Server health**: the dot at the right of the status bar polls the server's
   anonymous `/actuator/health` every 5 s: green UP, amber reachable but not
   healthy, red unreachable. Hover for details; click to open the settings.
-- **Simulation**: choose `op`, `transient` or `logic`; values accept SI suffixes
+- **Simulation**: choose `op`, `transient`, `ac` or `logic`; values accept SI suffixes
   (`10m`, `2.2u`, `1meg`). Switch events are lines such as `S1 2m closed`.
-  Logic shows a timing diagram (X shaded red, Z dashed) and final net levels.
+  Logic shows a timing diagram (X shaded red, Z dashed) and final net levels. AC takes a
+  source (default: the first voltage source), start/stop frequency and points per decade,
+  and plots dB and phase on a log-frequency axis.
 - **PCB**: *Sync from schematic* places footprints; drag parts, R rotates; click a
   pad then a pad on the same net to route on the chosen layer, or *Route all
   airwires*, or *Autoroute* (both layers with vias, keeps clearance). The *Via*
@@ -424,7 +433,7 @@ Details, every variable and the Keycloak realm: [Security](docs/architecture/sec
 - [Architecture and decisions](docs/architecture/overview.md)
 - [Security: token and OAuth2 modes](docs/architecture/security.md)
 - [Implementation roadmap and acceptance coverage](docs/implementation-roadmap.md)
-- [Project schema 0.6](schemas/project/0.6.schema.json),
+- [Project schema 0.7](schemas/project/0.7.schema.json),
   [all-parts fixture](fixtures/projects/all-parts.json), and the
   legacy [0.1](fixtures/projects/legacy/resistor-loop-0.1.json) and
   [0.2](fixtures/projects/legacy/logic-demo-0.2.json) fixtures used for migration tests

@@ -180,23 +180,34 @@ public final class WorkbenchTools {
         add(tools, "design.get_violations", "Design diagnostics", "Run electrical rule checks without mutating the project.",
                 Kind.READ, List.of(req("projectId", UUID_SCHEMA)), args -> api.validate(args.uuid("projectId")));
         add(tools, "simulation.run", "Run simulation",
-                "Run a DC operating point (analysis=op), transient analysis (requires stopTimeS and timeStepS) or "
+                "Run a DC operating point (analysis=op), transient analysis (requires stopTimeS and timeStepS), "
+                        + "small-signal AC sweep (analysis=ac: 1 V stimulus on acSource, default the first voltage "
+                        + "source; startFrequencyHz/stopFrequencyHz default 1 Hz-1 MHz, pointsPerDecade default 20; "
+                        + "reports magnitudeDb and phaseDeg per net) or "
                         + "event-driven digital logic analysis (analysis=logic, requires stopTimeS; reports 0/1/X/Z "
-                        + "levels and transitions per net). Does not modify the project. Analog series are "
-                        + "down-sampled and logic transitions truncated to maxPoints (default 200).",
+                        + "levels and transitions per net). Does not modify the project. Analog series and AC sweeps "
+                        + "are down-sampled and logic transitions truncated to maxPoints (default 200).",
                 Kind.READ, List.of(req("projectId", UUID_SCHEMA),
-                        req("analysis", Map.of("type", "string", "enum", List.of("op", "transient", "logic"))),
+                        req("analysis", Map.of("type", "string", "enum", List.of("op", "transient", "ac",
+                                "logic"))),
                         opt("stopTimeS", Map.of("type", "number", "exclusiveMinimum", 0)),
                         opt("timeStepS", Map.of("type", "number", "exclusiveMinimum", 0)),
                         opt("zeroInitialConditions", Map.of("type", "boolean")),
                         opt("switchEvents", schema(new TypeReference<List<SwitchEventView>>() { }.getType())),
+                        opt("acSource", Map.of("type", "string", "maxLength", 64)),
+                        opt("startFrequencyHz", Map.of("type", "number", "exclusiveMinimum", 0)),
+                        opt("stopFrequencyHz", Map.of("type", "number", "exclusiveMinimum", 0)),
+                        opt("pointsPerDecade", Map.of("type", "integer", "minimum", 1, "maximum", 1000)),
                         opt("maxPoints", Map.of("type", "integer", "minimum", 2, "maximum", 5000))), args -> {
                     var events = args.has("switchEvents")
                             ? operationReader.convertValue(args.values.get("switchEvents"),
                             new TypeReference<List<SwitchEventView>>() { }) : null;
                     var report = api.simulate(args.uuid("projectId"), new SimulationRequest(args.string("analysis"),
                             args.optionalNumber("stopTimeS"), args.optionalNumber("timeStepS"),
-                            args.has("zeroInitialConditions") ? args.bool("zeroInitialConditions") : null, events));
+                            args.has("zeroInitialConditions") ? args.bool("zeroInitialConditions") : null, events,
+                            args.has("acSource") ? args.string("acSource") : null,
+                            args.optionalNumber("startFrequencyHz"), args.optionalNumber("stopFrequencyHz"),
+                            args.has("pointsPerDecade") ? args.integer("pointsPerDecade", 1, 1000, 20) : null));
                     return downsample(report, args.integer("maxPoints", 2, 5000, 200));
                 });
         add(tools, "pcb.get_board", "PCB board", "Read board outline, rules, placements, pads, traces, vias, copper zones (with their computed fill) and "
@@ -435,14 +446,17 @@ public final class WorkbenchTools {
                 "Label a pin (or a point on net) with a net name. The net is renamed to name, or merged into an "
                         + "existing net of that name, so equal labels connect pins without wires. An unconnected "
                         + "labelled pin becomes a one-pin net. Labels are global: equal labels on different sheets "
-                        + "connect too. A point label is shown on sheet (ID or name; default first sheet). Manage "
-                        + "sheets with add_sheet, rename_sheet, move_to_sheet and delete_sheet in project.apply_changes.",
+                        + "connect too. A point label is shown on sheet (ID or name; default first sheet). port=true "
+                        + "makes it a hierarchical port of a child sheet, shown as a sheet pin on the child's symbol in "
+                        + "the parent; connect a parent pin to it with draw_wire from=<pin> net=<port net>. Manage "
+                        + "sheets with add_sheet (parent makes a child sheet), rename_sheet, move_to_sheet, "
+                        + "move_sheet_symbol and delete_sheet in project.apply_changes.",
                 Kind.WRITE, List.of(req("projectId", UUID_SCHEMA), req("expectedRevision", REVISION),
                         req("name", TEXT), opt("pin", PIN), opt("net", TEXT), opt("xMm", NUMBER), opt("yMm", NUMBER),
-                        opt("sheet", TEXT)),
+                        opt("sheet", TEXT), opt("port", Map.of("type", "boolean"))),
                 args -> single(args, new PlaceNetLabelOp(args.string("name"), args.optionalString("pin"),
                         args.optionalString("net"), args.optionalNumber("xMm"), args.optionalNumber("yMm"),
-                        args.optionalString("sheet"))));
+                        args.optionalString("sheet"), args.has("port") ? args.bool("port") : null)));
         add(tools, "parts.define", "Define custom part",
                 "Create or replace a project part: pins, optional parameters, pads (a physical footprint; omit for "
                         + "a schematic-only part), courtyard and body. Kind defaults to generic (no simulation model). "
@@ -721,15 +735,26 @@ public final class WorkbenchTools {
                     report.time(), report.voltageSeries(), report.currentSeries(), report.logicLevels(), series,
                     warnings, report.diagnostics());
         }
+        if (report.frequencyHz() != null && report.frequencyHz().size() > maxPoints) {
+            int n = report.frequencyHz().size();
+            Function<List<Double>, List<Double>> pick = evenly(n, maxPoints);
+            var magnitude = new LinkedHashMap<String, List<Double>>();
+            report.magnitudeDb().forEach((k, v) -> magnitude.put(k, pick.apply(v)));
+            var phase = new LinkedHashMap<String, List<Double>>();
+            report.phaseDeg().forEach((k, v) -> phase.put(k, pick.apply(v)));
+            var warnings = new ArrayList<>(report.warnings());
+            warnings.add("AC sweep down-sampled from " + n + " to " + maxPoints + " points.");
+            return new SimulationReport(report.projectId(), report.revision(), report.analysis(), report.engine(),
+                    report.models(), report.nodeVoltages(), report.pinCurrents(), report.componentPower(),
+                    report.time(), report.voltageSeries(), report.currentSeries(), report.logicLevels(),
+                    report.logicSeries(), warnings, report.diagnostics(), report.acSource(),
+                    pick.apply(report.frequencyHz()), magnitude, phase);
+        }
         if (report.time() == null || report.time().size() <= maxPoints) {
             return report;
         }
         int n = report.time().size();
-        var indices = new ArrayList<Integer>();
-        for (int i = 0; i < maxPoints; i++) {
-            indices.add((int) Math.round((double) i * (n - 1) / (maxPoints - 1)));
-        }
-        Function<List<Double>, List<Double>> pick = series -> indices.stream().map(series::get).toList();
+        Function<List<Double>, List<Double>> pick = evenly(n, maxPoints);
         var voltages = new LinkedHashMap<String, List<Double>>();
         report.voltageSeries().forEach((k, v) -> voltages.put(k, pick.apply(v)));
         var currents = new LinkedHashMap<String, List<Double>>();
@@ -740,6 +765,14 @@ public final class WorkbenchTools {
                 report.models(), report.nodeVoltages(), report.pinCurrents(), report.componentPower(),
                 pick.apply(report.time()), voltages, currents, report.logicLevels(), report.logicSeries(), warnings,
                 report.diagnostics());
+    }
+
+    private static Function<List<Double>, List<Double>> evenly(int n, int maxPoints) {
+        var indices = new ArrayList<Integer>();
+        for (int i = 0; i < maxPoints; i++) {
+            indices.add((int) Math.round((double) i * (n - 1) / (maxPoints - 1)));
+        }
+        return series -> indices.stream().map(series::get).toList();
     }
 
     // ---- Tool plumbing ----

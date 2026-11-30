@@ -19,14 +19,33 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import net.talaatharb.expanse.dto.ApiModels.*;
 
-/** Runs DC operating point, transient and logic analyses and shows tables, waveforms and timing diagrams. */
+/**
+ * Runs DC operating point, transient, AC and logic analyses and shows tables, waveforms, Bode plots and timing
+ * diagrams.
+ */
 final class SimulationPane {
     private static final int MAX_CHART_POINTS = 600;
+    /** Labels a log10(frequency) axis in hertz, e.g. 3 becomes "1 kHz". */
+    private static final javafx.util.StringConverter<Number> LOG_HZ = new javafx.util.StringConverter<>() {
+        @Override
+        public String toString(Number exponent) {
+            return format(Math.pow(10, exponent.doubleValue()), "Hz");
+        }
+
+        @Override
+        public Number fromString(String text) {
+            return Math.log10(parseSi(text, "frequency"));
+        }
+    };
     private final Workbench workbench;
     private final BorderPane root = new BorderPane();
     private final ComboBox<String> analysis = new ComboBox<>();
     private final TextField stopTime = new TextField("10m");
     private final TextField timeStep = new TextField("10u");
+    private final TextField acSource = new TextField();
+    private final TextField startFrequency = new TextField("1");
+    private final TextField stopFrequency = new TextField("1meg");
+    private final TextField pointsPerDecade = new TextField("20");
     private final CheckBox zeroInitial = new CheckBox("Start from zero (capacitors discharged)");
     private final TextArea switchEvents = new TextArea();
     private final TableView<String[]> table = new TableView<>();
@@ -40,7 +59,14 @@ final class SimulationPane {
 
     SimulationPane(Workbench workbench) {
         this.workbench = workbench;
-        analysis.getItems().setAll("op", "transient", "logic");
+        analysis.getItems().setAll("op", "transient", "ac", "logic");
+        analysis.setId("simulation-analysis");
+        acSource.setId("simulation-ac-source");
+        acSource.setPromptText("first voltage source");
+        acSource.setTooltip(new Tooltip("Voltage source or power rail that gets the 1 V AC stimulus"));
+        startFrequency.setId("simulation-start-frequency");
+        stopFrequency.setId("simulation-stop-frequency");
+        pointsPerDecade.setId("simulation-points-per-decade");
         analysis.setValue("transient");
         analysis.valueProperty().addListener((o, old, now) -> updateEnabled());
         zeroInitial.setSelected(true);
@@ -56,6 +82,10 @@ final class SimulationPane {
         form.addRow(0, new Label("Analysis"), analysis);
         form.addRow(1, new Label("Stop time (s)"), stopTime);
         form.addRow(2, new Label("Time step (s)"), timeStep);
+        form.addRow(3, new Label("AC source"), acSource);
+        form.addRow(4, new Label("Start freq (Hz)"), startFrequency);
+        form.addRow(5, new Label("Stop freq (Hz)"), stopFrequency);
+        form.addRow(6, new Label("Points/decade"), pointsPerDecade);
         var saveChart = new Button("Save chart image...");
         saveChart.setId("save-chart");
         saveChart.setMaxWidth(Double.MAX_VALUE);
@@ -129,6 +159,11 @@ final class SimulationPane {
         timeStep.setDisable(!transientAnalysis);
         zeroInitial.setDisable(!transientAnalysis);
         switchEvents.setDisable(!timed);
+        boolean ac = "ac".equals(analysis.getValue());
+        acSource.setDisable(!ac);
+        startFrequency.setDisable(!ac);
+        stopFrequency.setDisable(!ac);
+        pointsPerDecade.setDisable(!ac);
     }
 
     /** Presets the form from {@code analysis;stopTime;event|event}, e.g. {@code logic;3m;SW1 1.2m closed}. */
@@ -163,6 +198,17 @@ final class SimulationPane {
     SimulationRequest request() {
         if ("op".equals(analysis.getValue())) {
             return new SimulationRequest("op", null, null, null, null);
+        }
+        if ("ac".equals(analysis.getValue())) {
+            int points;
+            try {
+                points = Integer.parseInt(pointsPerDecade.getText().strip());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Points per decade must be a whole number");
+            }
+            return SimulationRequest.ac(acSource.getText().isBlank() ? null : acSource.getText().strip(),
+                    parseSi(startFrequency.getText(), "start frequency"),
+                    parseSi(stopFrequency.getText(), "stop frequency"), points);
         }
         var events = new ArrayList<SwitchEventView>();
         int line = 0;
@@ -215,10 +261,15 @@ final class SimulationPane {
             addChoices(result.voltageSeries(), "V", true);
             addChoices(result.currentSeries(), "I", false);
             redrawChart();
+        } else if ("ac".equals(result.analysis())) {
+            addChoices(result.magnitudeDb(), "dB", true);
+            addChoices(result.phaseDeg(), "Ph", false);
+            redrawChart();
         }
         var notes = new ArrayList<String>();
-        notes.add(result.analysis() + " at revision " + result.revision() + " \u2022 " + result.engine()
-                + " \u2022 " + result.models());
+        notes.add(result.analysis() + " at revision " + result.revision()
+                + ("ac".equals(result.analysis()) ? " \u2022 1 V stimulus on " + result.acSource() : "")
+                + " \u2022 " + result.engine() + " \u2022 " + result.models());
         notes.addAll(result.warnings());
         result.diagnostics().stream().filter(d -> d.severity().equals("ERROR"))
                 .forEach(d -> notes.add(d.code() + ": " + d.message()));
@@ -254,14 +305,24 @@ final class SimulationPane {
         if (report == null || report.time() == null) {
             return;
         }
-        List<Double> time = report.time();
+        boolean ac = "ac".equals(report.analysis());
+        var xAxis = (NumberAxis) chart.getXAxis();
+        xAxis.setLabel(ac ? "frequency (Hz, log scale)" : "time (s)");
+        xAxis.setTickLabelFormatter(ac ? LOG_HZ : null);
+        chart.getYAxis().setLabel(ac ? "dB / degrees" : "V / A");
+        List<Double> time = ac ? report.frequencyHz().stream().map(Math::log10).toList() : report.time();
         int stride = Math.max(1, (int) Math.ceil(time.size() / (double) MAX_CHART_POINTS));
         for (Node node : seriesChoices.getChildren()) {
             if (!(node instanceof CheckBox box) || !box.isSelected()) {
                 continue;
             }
             String[] key = (String[]) box.getUserData();
-            List<Double> values = (key[0].equals("V") ? report.voltageSeries() : report.currentSeries()).get(key[1]);
+            List<Double> values = (switch (key[0]) {
+                case "V" -> report.voltageSeries();
+                case "dB" -> report.magnitudeDb();
+                case "Ph" -> report.phaseDeg();
+                default -> report.currentSeries();
+            }).get(key[1]);
             var series = new XYChart.Series<Number, Number>();
             series.setName(box.getText());
             for (int i = 0; i < time.size(); i += stride) {

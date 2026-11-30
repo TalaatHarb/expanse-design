@@ -44,9 +44,11 @@ public final class ProjectJson {
             .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
             .addModule(new SimpleModule().addDeserializer(Design.Wire.class, new WireDeserializer())
                     .addDeserializer(Design.NetLabel.class, new NetLabelDeserializer())
-                    .addDeserializer(Design.Definition.class, new DefinitionDeserializer()))
+                    .addDeserializer(Design.Definition.class, new DefinitionDeserializer())
+                    .addDeserializer(Design.Sheet.class, new SheetDeserializer()))
             .addMixIn(Design.Wire.class, OptionalSheet.class)
-            .addMixIn(Design.NetLabel.class, OptionalSheet.class)
+            .addMixIn(Design.NetLabel.class, OptionalLabel.class)
+            .addMixIn(Design.Sheet.class, OptionalHierarchy.class)
             .addMixIn(Design.Definition.class, OptionalSymbol.class)
             .build();
 
@@ -62,13 +64,33 @@ public final class ProjectJson {
         abstract java.util.UUID sheetId();
     }
 
+    /** As {@link OptionalSheet}; ordinary (non-port) labels also omit port. */
+    private abstract static class OptionalLabel {
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        abstract java.util.UUID sheetId();
+
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+        abstract boolean port();
+    }
+
+    /** Root sheets omit parentId and symbol. */
+    private abstract static class OptionalHierarchy {
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        abstract java.util.UUID parentId();
+
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        abstract Design.SheetSymbol symbol();
+    }
+
     public static final String LEGACY_VERSION = "0.1";
     public static final String PREVIOUS_VERSION = "0.2";
     public static final String WIRES_VERSION = "0.3";
     public static final String LABELS_VERSION = "0.4";
     public static final String COPPER_VERSION = "0.5";
+    public static final String SILKSCREEN_VERSION = "0.6";
     private final Schema legacySchema;
     private final Schema copperSchema;
+    private final Schema silkscreenSchema;
     private final Schema labelsSchema;
     private final Schema previousSchema;
     private final Schema wiresSchema;
@@ -86,6 +108,7 @@ public final class ProjectJson {
         wiresSchema = load(WIRES_VERSION);
         labelsSchema = load(LABELS_VERSION);
         copperSchema = load(COPPER_VERSION);
+        silkscreenSchema = load(SILKSCREEN_VERSION);
     }
 
     private static Schema load(String version) {
@@ -152,6 +175,12 @@ public final class ProjectJson {
                             "Project JSON does not conform to schema 0.5; check required fields, types, IDs and units");
                 }
                 tree = migrateFromCopper((ObjectNode) tree);
+            } else if (version.isTextual() && SILKSCREEN_VERSION.equals(version.textValue())) {
+                if (!silkscreenSchema.validate(tree).isEmpty()) {
+                    throw new DesignException("INVALID_DOCUMENT",
+                            "Project JSON does not conform to schema 0.6; check required fields, types, IDs and units");
+                }
+                tree = migrateFromSilkscreen((ObjectNode) tree);
             } else if (version.isTextual() && !Design.SCHEMA_VERSION.equals(version.textValue())) {
                 throw new DesignException("UNSUPPORTED_SCHEMA", "Unsupported project schema: " + version.textValue());
             }
@@ -173,7 +202,7 @@ public final class ProjectJson {
     /**
      * 0.1 documents carried pin-only definition snapshots. Migration substitutes the current built-in definition
      * with the same ID (pins must match), adds default parameter values, rotation 0 and an empty board.
-     * Identity and revision are preserved so a migrated project keeps its history position. Continues to 0.6.
+     * Identity and revision are preserved so a migrated project keeps its history position. Continues to the current version.
      */
     private JsonNode migrateFromLegacy(ObjectNode tree) {
         tree.put("schemaVersion", Design.SCHEMA_VERSION);
@@ -224,11 +253,42 @@ public final class ProjectJson {
         return migrateFromCopper(tree);
     }
 
-    /** 0.5 → 0.6: the board gains (empty) silkscreen texts. */
+    /** 0.5 → 0.6: the board gains (empty) silkscreen texts. Continues. */
     private JsonNode migrateFromCopper(ObjectNode tree) {
         tree.put("schemaVersion", Design.SCHEMA_VERSION);
         ((ObjectNode) tree.get("board")).putArray("texts");
+        return migrateFromSilkscreen(tree);
+    }
+
+    /** 0.6 → 0.7: sheets may nest (optional parentId and symbol) and labels may be ports; existing sheets are roots. */
+    private JsonNode migrateFromSilkscreen(ObjectNode tree) {
+        tree.put("schemaVersion", Design.SCHEMA_VERSION);
         return tree;
+    }
+
+    /** parentId and symbol are both present (child sheet) or both absent (root sheet). */
+    private static final class SheetDeserializer extends StdDeserializer<Design.Sheet> {
+        private static final java.util.Set<String> FIELDS = java.util.Set.of("id", "name", "parentId", "symbol");
+
+        SheetDeserializer() {
+            super(Design.Sheet.class);
+        }
+
+        @Override
+        public Design.Sheet deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+            JsonNode node = context.readTree(parser);
+            for (var field : node.properties()) {
+                if (!FIELDS.contains(field.getKey())) {
+                    throw new DesignException("INVALID_DOCUMENT", "Unknown sheet property " + field.getKey());
+                }
+            }
+            JsonNode symbol = node.get("symbol");
+            Design.SheetSymbol sheetSymbol = symbol == null || symbol.isNull() ? null : new Design.SheetSymbol(
+                    new Design.Point(symbol.path("at").path("xMm").asDouble(), symbol.path("at").path("yMm").asDouble()),
+                    symbol.path("widthMm").asDouble(), symbol.path("heightMm").asDouble());
+            return new Design.Sheet(WireDeserializer.uuid(node.get("id")), node.path("name").asText(null),
+                    WireDeserializer.uuid(node.get("parentId")), sheetSymbol);
+        }
     }
 
     /** Exactly one of pinId and at is set; the other is null or absent. */
@@ -241,7 +301,7 @@ public final class ProjectJson {
         public Design.NetLabel deserialize(JsonParser parser, DeserializationContext context) throws IOException {
             JsonNode node = context.readTree(parser);
             for (var field : node.properties()) {
-                if (!java.util.Set.of("id", "pinId", "at", "sheetId").contains(field.getKey())) {
+                if (!java.util.Set.of("id", "pinId", "at", "sheetId", "port").contains(field.getKey())) {
                     throw new DesignException("INVALID_DOCUMENT", "Unknown net label property " + field.getKey());
                 }
             }
@@ -249,7 +309,7 @@ public final class ProjectJson {
             Design.Point point = at == null || at.isNull() ? null
                     : new Design.Point(at.path("xMm").asDouble(), at.path("yMm").asDouble());
             return new Design.NetLabel(WireDeserializer.uuid(node.get("id")), WireDeserializer.uuid(node.get("pinId")),
-                    point, WireDeserializer.uuid(node.get("sheetId")));
+                    point, WireDeserializer.uuid(node.get("sheetId")), node.path("port").asBoolean(false));
         }
     }
 

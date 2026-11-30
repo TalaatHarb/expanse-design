@@ -65,6 +65,18 @@ final class SchematicPane {
         static Anchor of(WireHit hit) {
             return new Anchor(null, hit.net().id(), hit.x(), hit.y(), hit.net().name());
         }
+
+        static Anchor of(SheetPinHit hit) {
+            return new Anchor(null, hit.pin().netId(), hit.pin().point().xMm(), hit.pin().point().yMm(),
+                    hit.sheet().name() + "." + hit.pin().net());
+        }
+    }
+
+    /** A sheet pin on a child sheet's symbol drawn on the current sheet. */
+    private record SheetPinHit(SheetView sheet, SheetPinView pin) {
+    }
+
+    private record LabelChoice(String name, boolean port) {
     }
 
     private static final Color WIRE = Color.web("#1b7f3b");
@@ -99,6 +111,9 @@ final class SchematicPane {
     private String pendingSheet;
     private Set<UUID> globalNets = Set.of();
     private boolean updatingSheets;
+    private SheetView draggingSymbol;
+    private double symbolDx;
+    private double symbolDy;
     private final ComboBox<SheetView> sheetBox = new ComboBox<>();
     private final MenuButton sheetMenu = new MenuButton("Sheets");
     private List<DefinitionView> library = List.of();
@@ -723,7 +738,7 @@ final class SchematicPane {
     }
 
     private void fit() {
-        if (project == null || project.components().isEmpty()) {
+        if (project == null || (project.components().isEmpty() && childSymbols().isEmpty())) {
             scale = 7;
             offsetX = 80;
             offsetY = 80;
@@ -736,6 +751,13 @@ final class SchematicPane {
             maxX = Math.max(maxX, c.xMm() + h[0]);
             minY = Math.min(minY, c.yMm() - h[1]);
             maxY = Math.max(maxY, c.yMm() + h[1]);
+        }
+        for (SheetView child : childSymbols()) {
+            var at = child.symbol().at();
+            minX = Math.min(minX, at.xMm() - 10);
+            maxX = Math.max(maxX, at.xMm() + child.symbol().widthMm() + 10);
+            minY = Math.min(minY, at.yMm() - 5);
+            maxY = Math.max(maxY, at.yMm() + symbolHeight(child));
         }
         double width = Math.max(canvas.getWidth(), 300);
         double height = Math.max(canvas.getHeight(), 300);
@@ -858,8 +880,15 @@ final class SchematicPane {
         LabelBox label = pin == null ? labelAt(e.getX(), e.getY()) : null;
         ComponentView component = componentAt(e.getX(), e.getY());
         WireHit wire = pin == null ? wireAt(e.getX(), e.getY()) : null;
+        SheetPinHit sheetPin = pin == null ? sheetPinAt(e.getX(), e.getY()) : null;
+        SheetView symbol = pin == null && label == null && component == null && wire == null && sheetPin == null
+                ? symbolAt(e.getX(), e.getY()) : null;
         if (e.getButton() == MouseButton.SECONDARY) {
-            contextMenu(e, pin, label, component, wire);
+            if (symbol != null) {
+                symbolMenu(e, symbol);
+            } else {
+                contextMenu(e, pin, label, component, wire);
+            }
             return;
         }
         if (e.getButton() == MouseButton.MIDDLE || spaceDown) {
@@ -891,6 +920,10 @@ final class SchematicPane {
             }
             return;
         }
+        if (sheetPin != null) {
+            anchorClick(Anchor.of(sheetPin));
+            return;
+        }
         if (wireStart != null || pin != null || (tool == Tool.WIRE && wire != null)) {
             wireClick(e, pin, wire);
             return;
@@ -904,6 +937,21 @@ final class SchematicPane {
             selectedWire = null;
             selectedLabel = label.label().id();
             showProperties();
+            redraw();
+            return;
+        }
+        if (symbol != null) {
+            if (e.getClickCount() >= 2) {
+                switchSheet(symbol.id());
+                return;
+            }
+            setSelection(List.of());
+            selectedWire = null;
+            selectedLabel = null;
+            draggingSymbol = symbol;
+            symbolDx = mmX(e.getX()) - symbol.symbol().at().xMm();
+            symbolDy = mmY(e.getY()) - symbol.symbol().at().yMm();
+            workbench.status("Sheet " + symbol.name() + ": double-click to open it, drag to move its symbol");
             redraw();
             return;
         }
@@ -943,18 +991,38 @@ final class SchematicPane {
 
     private void labelPin(PinHit pin) {
         NetView net = netByPin.get(pin.pin().id());
-        askNetName("Label " + pin.label(), net == null ? "" : net.name()).ifPresent(name -> {
-            workbench.apply(List.of(new PlaceNetLabelOp(name, pin.pin().id().toString(), null, null, null)));
-            workbench.status("Labelled " + pin.label() + " as " + name);
+        askLabel("Label " + pin.label(), net == null ? "" : net.name()).ifPresent(choice -> {
+            workbench.apply(List.of(new PlaceNetLabelOp(choice.name(), pin.pin().id().toString(), null, null, null,
+                    null, choice.port() ? true : null)));
+            workbench.status("Labelled " + pin.label() + " as " + (choice.port() ? "port " : "") + choice.name());
         });
     }
 
     private void labelWire(WireHit wire) {
-        askNetName("Label net " + wire.net().name(), wire.net().name()).ifPresent(name -> {
-            workbench.apply(List.of(new PlaceNetLabelOp(name, null, wire.net().id().toString(), wire.x(), wire.y(),
-                    text(sheet))));
-            workbench.status("Labelled net " + wire.net().name() + " as " + name);
+        askLabel("Label net " + wire.net().name(), wire.net().name()).ifPresent(choice -> {
+            workbench.apply(List.of(new PlaceNetLabelOp(choice.name(), null, wire.net().id().toString(), wire.x(),
+                    wire.y(), text(sheet), choice.port() ? true : null)));
+            workbench.status("Labelled net " + wire.net().name() + " as " + (choice.port() ? "port " : "")
+                    + choice.name());
         });
+    }
+
+    /** As {@link #askNetName}; on a child sheet the label can be made a hierarchical port. */
+    private java.util.Optional<LabelChoice> askLabel(String header, String initial) {
+        var dialog = new TextInputDialog(initial);
+        dialog.setTitle("Net label");
+        dialog.setHeaderText(header + "\nPins with the same label share one net.");
+        dialog.setContentText("Net name:");
+        dialog.getEditor().setId("net-label-name");
+        var port = new CheckBox("Hierarchical port (a sheet pin on this sheet's symbol in the parent)");
+        port.setId("net-label-port");
+        boolean child = currentSheet().map(s -> s.parentId() != null).orElse(false);
+        if (child) {
+            dialog.getDialogPane().setContent(new VBox(8, dialog.getDialogPane().getContent(), port));
+        }
+        dialog.initOwner(canvas.getScene().getWindow());
+        return dialog.showAndWait().map(String::strip).filter(name -> !name.isEmpty())
+                .map(name -> new LabelChoice(name, child && port.isSelected()));
     }
 
     private java.util.Optional<String> askNetName(String header, String initial) {
@@ -974,6 +1042,18 @@ final class SchematicPane {
             }
         }
         return null;
+    }
+
+    /** Starts or finishes a wire on a non-pin anchor such as a sheet pin. */
+    private void anchorClick(Anchor anchor) {
+        if (wireStart == null) {
+            wireStart = anchor;
+            bends.clear();
+            workbench.status("Wiring from " + anchor.label() + "; click a pin to connect it to this port");
+        } else {
+            finishWire(anchor);
+        }
+        redraw();
     }
 
     private void wireClick(MouseEvent e, PinHit pin, WireHit wire) {
@@ -1080,6 +1160,15 @@ final class SchematicPane {
                 workbench.apply(moves);
             }
         }
+        if (draggingSymbol != null && dragMoved) {
+            var at = draggingSymbol.symbol().at();
+            double x = snap(mmX(e.getX()) - symbolDx);
+            double y = snap(mmY(e.getY()) - symbolDy);
+            if (x != at.xMm() || y != at.yMm()) {
+                workbench.apply(List.of(new MoveSheetSymbolOp(draggingSymbol.id().toString(), x, y, null, null)));
+            }
+        }
+        draggingSymbol = null;
         if (rubberBand && dragMoved && project != null) {
             double x0 = mmX(Math.min(pressX, e.getX()));
             double x1 = mmX(Math.max(pressX, e.getX()));
@@ -1206,6 +1295,11 @@ final class SchematicPane {
         menu.show(canvas, e.getScreenX(), e.getScreenY());
     }
 
+    /** True during a gesture (wire, drag, rubber band, pan); an automatic reload waits until it ends. */
+    boolean interacting() {
+        return wireStart != null || dragging != null || draggingSymbol != null || rubberBand || panning;
+    }
+
     // ---- Sheets ----
 
     /** Restricts a snapshot to one sheet; nets keep only the pins, wires and labels on that sheet. */
@@ -1250,14 +1344,127 @@ final class SchematicPane {
         return global;
     }
 
+    /** Sheets in tree order: each root followed by its descendants, depth first, siblings in document order. */
+    static List<SheetView> treeOrder(List<SheetView> sheets) {
+        var ordered = new ArrayList<SheetView>();
+        var known = new HashSet<UUID>();
+        sheets.forEach(s -> known.add(s.id()));
+        sheets.stream().filter(s -> s.parentId() == null || !known.contains(s.parentId()))
+                .forEach(root -> addSubtree(sheets, root, ordered));
+        return ordered;
+    }
+
+    private static void addSubtree(List<SheetView> sheets, SheetView node, List<SheetView> ordered) {
+        if (ordered.contains(node)) {
+            return;
+        }
+        ordered.add(node);
+        sheets.stream().filter(s -> node.id().equals(s.parentId())).forEach(c -> addSubtree(sheets, c, ordered));
+    }
+
+    /** Nesting depth of {@code sheet}; roots are 0. */
+    static int depth(List<SheetView> sheets, SheetView sheet) {
+        int depth = 0;
+        UUID parent = sheet.parentId();
+        while (parent != null && depth < 16) {
+            UUID up = parent;
+            parent = sheets.stream().filter(s -> s.id().equals(up)).findFirst().map(SheetView::parentId).orElse(null);
+            depth++;
+        }
+        return depth;
+    }
+
+    /** The drawn symbol height; the box grows when sheet pins continue below it. */
+    static double symbolHeight(SheetView child) {
+        double top = child.symbol().at().yMm();
+        double bottom = top + child.symbol().heightMm();
+        for (SheetPinView pin : child.pins()) {
+            bottom = Math.max(bottom, pin.point().yMm() + 5);
+        }
+        return bottom - top;
+    }
+
+    /** Child sheets of the current sheet, drawn on it as sheet symbols. */
+    private List<SheetView> childSymbols() {
+        if (full == null || sheet == null) {
+            return List.of();
+        }
+        return full.sheets().stream().filter(s -> sheet.equals(s.parentId()) && s.symbol() != null).toList();
+    }
+
+    private SheetView symbolAt(double x, double y) {
+        double mx = mmX(x);
+        double my = mmY(y);
+        var children = childSymbols();
+        for (int i = children.size() - 1; i >= 0; i--) {
+            var child = children.get(i);
+            var at = child.symbol().at();
+            if (mx >= at.xMm() && mx <= at.xMm() + child.symbol().widthMm() && my >= at.yMm()
+                    && my <= at.yMm() + symbolHeight(child)) {
+                return child;
+            }
+        }
+        return null;
+    }
+
+    private SheetPinHit sheetPinAt(double x, double y) {
+        double reach = Math.max(1.2, 6 / scale);
+        for (SheetView child : childSymbols()) {
+            for (SheetPinView pin : child.pins()) {
+                if (Math.abs(mmX(x) - pin.point().xMm()) <= reach && Math.abs(mmY(y) - pin.point().yMm()) <= reach) {
+                    return new SheetPinHit(child, pin);
+                }
+            }
+        }
+        return null;
+    }
+
+    private void symbolMenu(MouseEvent e, SheetView child) {
+        var open = new MenuItem("Open sheet " + child.name());
+        open.setOnAction(a -> switchSheet(child.id()));
+        var rename = new MenuItem("Rename sheet...");
+        rename.setOnAction(a -> askSheetName("Rename " + child.name(), child.name()).ifPresent(name ->
+                workbench.apply(List.of(new RenameSheetOp(child.id().toString(), name)))));
+        var resize = new MenuItem("Resize symbol...");
+        resize.setOnAction(a -> {
+            var dialog = new TextInputDialog(fmt(child.symbol().widthMm()) + " x " + fmt(child.symbol().heightMm()));
+            dialog.setTitle("Sheet symbol");
+            dialog.setHeaderText("Size of the " + child.name() + " symbol in mm (width x height, 10 to 1000)");
+            dialog.getEditor().setId("sheet-symbol-size");
+            dialog.initOwner(canvas.getScene().getWindow());
+            dialog.showAndWait().ifPresent(text -> {
+                String[] parts = text.toLowerCase(java.util.Locale.ROOT).split("[x\\s,]+");
+                try {
+                    workbench.apply(List.of(new MoveSheetSymbolOp(child.id().toString(), null, null,
+                            Double.parseDouble(parts[0]), Double.parseDouble(parts[parts.length - 1]))));
+                } catch (NumberFormatException | ArrayIndexOutOfBoundsException ex) {
+                    workbench.status("Enter the size as width x height, for example 40 x 30");
+                }
+            });
+        });
+        var delete = new MenuItem("Delete sheet...");
+        delete.setOnAction(a -> deleteSheet(child));
+        var menu = new ContextMenu(open, rename, resize, new SeparatorMenuItem(), delete);
+        menu.show(canvas, e.getScreenX(), e.getScreenY());
+    }
+
+    private static String fmt(double value) {
+        return value == Math.rint(value) ? String.valueOf((long) value) : String.valueOf(value);
+    }
+
     private void configureSheets() {
         sheetBox.setId("sheet-selector");
         sheetBox.setTooltip(new Tooltip("Schematic sheet. Nets are project-wide: equal net labels connect pins on "
-                + "different sheets (shown purple)."));
+                + "different sheets (shown purple). Child sheets are drawn on their parent as sheet symbols whose "
+                + "pins are the child's hierarchical ports (orange)."));
         sheetBox.setConverter(new javafx.util.StringConverter<>() {
             @Override
             public String toString(SheetView value) {
-                return value == null ? "" : value.name();
+                if (value == null) {
+                    return "";
+                }
+                int depth = full == null ? 0 : depth(full.sheets(), value);
+                return "    ".repeat(depth) + (depth > 0 ? "\u21b3 " : "") + value.name();
             }
 
             @Override
@@ -1276,6 +1483,19 @@ final class SchematicPane {
                     pendingSheet = name;
                     workbench.apply(List.of(new AddSheetOp(name)));
                 }));
+        var addChild = new MenuItem("Add child sheet...");
+        addChild.setId("sheet-add-child");
+        addChild.setOnAction(e -> currentSheet().ifPresent(current -> askSheetName("Add a child sheet to "
+                + current.name(), "Sheet " + (full.sheets().size() + 1)).ifPresent(name -> {
+                    int siblings = (int) full.sheets().stream().filter(s -> current.id().equals(s.parentId())).count();
+                    workbench.apply(List.of(new AddSheetOp(name, current.id().toString(), 20.0 + 40.0 * siblings,
+                            20.0, null, null)));
+                    workbench.status("Added " + name + " under " + current.name()
+                            + "; double-click its symbol to open it");
+                })));
+        var up = new MenuItem("Open parent sheet");
+        up.setId("sheet-up");
+        up.setOnAction(e -> currentSheet().map(SheetView::parentId).ifPresent(this::switchSheet));
         var rename = new MenuItem("Rename sheet...");
         rename.setOnAction(e -> currentSheet().ifPresent(current -> askSheetName("Rename " + current.name(),
                 current.name()).ifPresent(name -> workbench.apply(List.of(new RenameSheetOp(current.id().toString(),
@@ -1293,10 +1513,14 @@ final class SchematicPane {
                 });
             }
             move.setDisable(selection.isEmpty() || move.getItems().isEmpty());
-            delete.setDisable(full == null || full.sheets().size() < 2);
+            delete.setDisable(full == null || full.sheets().stream().filter(s -> s.parentId() == null).count() < 2
+                    && currentSheet().map(s -> s.parentId() == null).orElse(true));
+            up.setDisable(currentSheet().map(s -> s.parentId() == null).orElse(true));
+            addChild.setDisable(full == null);
         });
-        sheetMenu.getItems().setAll(add, rename, move, new SeparatorMenuItem(), delete);
-        sheetMenu.setTooltip(new Tooltip("Add, rename or delete sheets, or move the selected parts to another sheet"));
+        sheetMenu.getItems().setAll(add, addChild, up, rename, move, new SeparatorMenuItem(), delete);
+        sheetMenu.setTooltip(new Tooltip("Add root or child sheets, go up to the parent, rename or delete sheets, or "
+                + "move the selected parts to another sheet"));
     }
 
     private void refreshSheets() {
@@ -1305,7 +1529,7 @@ final class SchematicPane {
             if (full == null) {
                 sheetBox.getItems().clear();
             } else {
-                sheetBox.getItems().setAll(full.sheets());
+                sheetBox.getItems().setAll(treeOrder(full.sheets()));
                 currentSheet().ifPresent(sheetBox::setValue);
             }
         } finally {
@@ -1331,9 +1555,16 @@ final class SchematicPane {
     }
 
     private void deleteSheet(SheetView target) {
-        long count = full.components().stream().filter(c -> target.id().equals(c.sheetId())).count();
+        var doomed = new HashSet<UUID>();
+        doomed.add(target.id());
+        for (boolean grew = true; grew; ) {
+            grew = full.sheets().stream().filter(s -> s.parentId() != null && doomed.contains(s.parentId()))
+                    .map(SheetView::id).toList().stream().map(doomed::add).reduce(false, Boolean::logicalOr);
+        }
+        long count = full.components().stream().filter(c -> doomed.contains(c.sheetId())).count();
         var confirm = new Alert(Alert.AlertType.CONFIRMATION, "Delete sheet " + target.name()
-                + (count > 0 ? " and its " + count + " component(s)" : "") + "? Undo restores it.",
+                + (doomed.size() > 1 ? " with " + (doomed.size() - 1) + " child sheet(s)" : "")
+                + (count > 0 ? " and " + count + " component(s)" : "") + "? Undo restores it.",
                 ButtonType.OK, ButtonType.CANCEL);
         confirm.initOwner(canvas.getScene().getWindow());
         confirm.setHeaderText("Delete sheet");
@@ -1779,6 +2010,7 @@ final class SchematicPane {
             }
         }
         drawNets(g, positions);
+        drawSheetSymbols(g);
         for (ComponentView component : components) {
             ComponentView c = live.active() ? liveView(component) : component;
             boolean isSelected = !exporting && selection.contains(c.id());
@@ -2027,6 +2259,47 @@ final class SchematicPane {
      * Net labels as flags pointing at their pin or wire point, on the side away from the part body; the drawn boxes are
      * kept for hit testing.
      */
+    /** Child sheets as boxes with their name above and their sheet pins (hierarchical ports) on the edges. */
+    private void drawSheetSymbols(GraphicsContext g) {
+        Font name = Font.font("System", javafx.scene.text.FontWeight.BOLD, Math.max(9, Math.min(14, scale * 1.4)));
+        Font pinFont = Font.font("System", Math.max(8, Math.min(12, scale * 1.1)));
+        for (SheetView child : childSymbols()) {
+            var symbol = child.symbol();
+            double dx = 0;
+            double dy = 0;
+            if (!exporting && draggingSymbol != null && draggingSymbol.id().equals(child.id()) && dragMoved) {
+                dx = snap(mmX(mouseX) - symbolDx) - symbol.at().xMm();
+                dy = snap(mmY(mouseY) - symbolDy) - symbol.at().yMm();
+            }
+            double x = sx(symbol.at().xMm() + dx);
+            double y = sy(symbol.at().yMm() + dy);
+            double w = symbol.widthMm() * scale;
+            double h = symbolHeight(child) * scale;
+            boolean dragged = !exporting && draggingSymbol != null && draggingSymbol.id().equals(child.id());
+            g.setFill(Color.web("#eef4fb"));
+            g.fillRect(x, y, w, h);
+            g.setStroke(dragged ? SELECTED : Color.web("#1565c0"));
+            g.setLineWidth(dragged ? 2.4 : 1.6);
+            g.strokeRect(x, y, w, h);
+            g.setFill(Color.web("#0d47a1"));
+            g.setFont(name);
+            g.setTextAlign(javafx.scene.text.TextAlignment.LEFT);
+            g.fillText(child.name(), x, y - 4);
+            g.setFont(pinFont);
+            for (SheetPinView pin : child.pins()) {
+                double px = sx(pin.point().xMm() + dx);
+                double py = sy(pin.point().yMm() + dy);
+                boolean left = !"right".equals(pin.side());
+                g.setFill(Color.web("#e65100"));
+                g.fillRect(px - 3, py - 3, 6, 6);
+                g.setFill(Color.web("#bf360c"));
+                g.setTextAlign(left ? javafx.scene.text.TextAlignment.LEFT : javafx.scene.text.TextAlignment.RIGHT);
+                g.fillText(pin.net(), left ? px + 6 : px - 6, py + 4);
+            }
+            g.setTextAlign(javafx.scene.text.TextAlignment.LEFT);
+        }
+    }
+
     private void drawLabels(GraphicsContext g, Map<UUID, double[]> positions, List<ComponentView> components) {
         labelBoxes.clear();
         var centreOfPin = new HashMap<UUID, double[]>();
@@ -2062,13 +2335,16 @@ final class SchematicPane {
                 double[] ys = left ? new double[] {y, y, ay, y + height, y + height}
                         : new double[] {ay, y, y, y + height, y + height};
                 // Labels whose net continues on another sheet are drawn purple (global) instead of green (local)
+                // and hierarchical ports orange
                 boolean global = globalNets.contains(net.id());
-                g.setFill(isSelected ? Color.web("#e3f2fd") : Color.web(global ? "#f3e5f5" : "#fffde7"));
+                boolean port = label.port();
+                g.setFill(isSelected ? Color.web("#e3f2fd")
+                        : Color.web(port ? "#fff3e0" : global ? "#f3e5f5" : "#fffde7"));
                 g.fillPolygon(xs, ys, 5);
-                g.setStroke(isSelected ? SELECTED : Color.web(global ? "#6a1b9a" : "#2e7d32"));
-                g.setLineWidth(isSelected ? 2 : 1.2);
+                g.setStroke(isSelected ? SELECTED : Color.web(port ? "#e65100" : global ? "#6a1b9a" : "#2e7d32"));
+                g.setLineWidth(isSelected ? 2 : port ? 1.8 : 1.2);
                 g.strokePolygon(xs, ys, 5);
-                g.setFill(isSelected ? SELECTED : Color.web(global ? "#4a148c" : "#1b5e20"));
+                g.setFill(isSelected ? SELECTED : Color.web(port ? "#bf360c" : global ? "#4a148c" : "#1b5e20"));
                 g.fillText(net.name(), left ? x + 4 : x + tip + 2, y + height - 5);
                 labelBoxes.add(new LabelBox(label, net, x, y, width, height));
             }

@@ -525,6 +525,68 @@ class WorkbenchGuiTest extends FxRobot {
         interact(() -> ((javafx.stage.Stage) activity.getScene().getWindow()).close());
     }
 
+    @Test
+    void childSheetsNestUnderTheirParentAndOpenFromTheirSymbol() throws Exception {
+        newProject("Hierarchy");
+        clickOn(lookup((Node n) -> n instanceof javafx.scene.control.MenuButton b && "Sheets".equals(b.getText()))
+                .queryAs(Node.class));
+        clickOn("Add child sheet...");
+        answer("Amp");
+        var sheets = project().sheets();
+        assertThat(sheets).hasSize(2);
+        assertThat(sheets.get(1).name()).isEqualTo("Amp");
+        assertThat(sheets.get(1).parentId()).isEqualTo(sheets.getFirst().id());
+
+        doubleClickOn(screen(35, 30));
+        settle();
+        assertThat(lookup("#sheet-selector").<SheetView>queryComboBox().getValue().name()).isEqualTo("Amp");
+        placePart("Resistor", 30, 20);
+        assertThat(component("R1").sheetId()).isEqualTo(sheets.get(1).id());
+        clickOn(lookup((Node n) -> n instanceof javafx.scene.control.MenuButton b && "Sheets".equals(b.getText()))
+                .queryAs(Node.class));
+        clickOn("Open parent sheet");
+        settle();
+        assertThat(lookup("#sheet-selector").<SheetView>queryComboBox().getValue().name()).isEqualTo(sheets
+                .getFirst().name());
+    }
+
+    @Test
+    void acAnalysisPlotsAFrequencyResponse() throws Exception {
+        newProject("Filter");
+        placePart("DC voltage source", 10, 20);
+        placePart("Resistor", 30, 10);
+        placePart("Capacitor", 50, 25);
+        placePart("Ground", 10, 45);
+        wire("V1", 0, "R1", 0);
+        wire("R1", 1, "C1", 0);
+        wire("C1", 1, "GND1", 0);
+        wire("V1", 1, "GND1", 0);
+        var analysis = lookup("#simulation-analysis").<String>queryComboBox();
+        try {
+            interact(() -> analysis.setValue("ac"));
+            push(KeyCode.F9);
+            settle();
+            WaitForAsyncUtils.waitFor(30, TimeUnit.SECONDS, () -> fx(() -> status().startsWith("Simulation finished")));
+            var chart = lookup(".chart").queryAs(javafx.scene.chart.LineChart.class);
+            assertThat(chart.getXAxis().getLabel()).startsWith("frequency");
+            assertThat(fx(() -> chart.getData().size())).isPositive();
+        } finally {
+            interact(() -> analysis.setValue("transient"));
+            interact(() -> lookup(".tab-pane").queryAs(TabPane.class).getSelectionModel().select(0));
+        }
+    }
+
+    @Test
+    void changesMadeElsewhereReloadAutomatically() throws Exception {
+        newProject("Shared");
+        Snapshot before = project();
+        app.api().applyChanges(before.id(), new net.talaatharb.expanse.dto.ApiModels.ChangeSet(before.revision(),
+                List.of(new net.talaatharb.expanse.dto.ApiModels.RenameProjectOp("Shared elsewhere"))));
+        WaitForAsyncUtils.waitFor(40, TimeUnit.SECONDS, () -> "Shared elsewhere".equals(project().name()));
+        assertThat(project().revision()).isGreaterThan(before.revision());
+        assertThat(status()).startsWith("Reloaded revision");
+    }
+
     private static String fmt(double mm) {
         return mm == Math.rint(mm) ? Long.toString((long) mm) : Double.toString(mm);
     }

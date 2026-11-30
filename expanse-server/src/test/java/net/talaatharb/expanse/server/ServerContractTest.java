@@ -66,10 +66,26 @@ class ServerContractTest {
                     assertThat(e.error().currentRevision()).isEqualTo(2);
                 });
         Document document = client.exportProject(id);
-        assertThat(document.json()).contains("\"schemaVersion\" : \"0.6\"");
+        assertThat(document.json()).contains("\"schemaVersion\" : \"0.7\"");
         assertThatThrownBy(() -> client.importProject(document))
                 .isInstanceOfSatisfying(ConnectorException.class, e -> assertThat(e.status()).isEqualTo(409));
         assertThat(client.capabilities()).anyMatch(c -> c.id().equals("simulation") && c.available());
+    }
+
+    @Test
+    void childSheetsAndTheirSheetPinsTravelOverFeign() {
+        var project = client.create(new CreateProject("Hierarchy over the wire"));
+        var applied = client.applyChanges(project.id(), new ChangeSet(0, List.of(
+                AddSheetOp.child("Amp", "Main"),
+                new PlaceOp("builtin.resistor", "R1", 0, 0, null, null, null),
+                new MoveToSheetOp(List.of("R1"), "Amp"),
+                new PlaceNetLabelOp("SIG", "R1.1", null, null, null, null, true))));
+        var child = applied.snapshot().sheets().get(1);
+        assertThat(child.parentId()).isEqualTo(applied.snapshot().sheets().getFirst().id());
+        assertThat(child.pins()).singleElement().satisfies(p -> {
+            assertThat(p.net()).isEqualTo("SIG");
+            assertThat(p.point()).isEqualTo(new PointView(20, 25));
+        });
     }
 
     @Test
@@ -216,6 +232,11 @@ class ServerContractTest {
 
         var transient_ = client.simulate(project.id(), new SimulationRequest("transient", 5e-3, 1e-5, true, null));
         assertThat(transient_.voltageSeries().get("OUT").getLast()).isCloseTo(5 * (1 - Math.exp(-5)), withinPercentage(3));
+        var ac = client.simulate(project.id(), SimulationRequest.ac(null, 10, 1e4, 10));
+        assertThat(ac.acSource()).isEqualTo("V1");
+        assertThat(ac.frequencyHz()).hasSize(31);
+        assertThat(ac.nodeVoltages().get("OUT")).isCloseTo(5, within(1e-6));
+        assertThat(ac.magnitudeDb().get("OUT").get(10)).as("100 Hz, below the 159 Hz corner").isBetween(-3.0, -1.0);
         var board = client.analyzeBoard(project.id());
         assertThat(board.pads()).hasSize(6);
         assertThat(board.airwires()).hasSize(2);
@@ -227,7 +248,7 @@ class ServerContractTest {
                 .statusCode()).isEqualTo(200);
         assertThat(request("POST", "/api/v1/projects/" + project.id() + "/changes", reader, body)
                 .statusCode()).isEqualTo(403);
-        var op = request("POST", "/api/v1/projects/" + project.id() + "/simulations", reader, "{\"analysis\":\"op\",\"stopTimeS\":null,\"timeStepS\":null,\"zeroInitialConditions\":null,\"switchEvents\":null}");
+        var op = request("POST", "/api/v1/projects/" + project.id() + "/simulations", reader, "{\"analysis\":\"op\",\"stopTimeS\":null,\"timeStepS\":null,\"zeroInitialConditions\":null,\"switchEvents\":null,\"acSource\":null,\"startFrequencyHz\":null,\"stopFrequencyHz\":null,\"pointsPerDecade\":null}");
         assertThat(op.statusCode()).as(op.body()).isEqualTo(200);
         assertThat(request("POST", "/api/v1/projects/" + project.id() + "/changes/preview",
                 "contract-owner-012345678901234567890123456789",

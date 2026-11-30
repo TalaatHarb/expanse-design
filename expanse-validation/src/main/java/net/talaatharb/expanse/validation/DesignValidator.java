@@ -77,6 +77,7 @@ public final class DesignValidator {
             }
         }
         logic(project, netOfPin, findings);
+        ports(project, findings);
         Set<UUID> placed = new HashSet<>();
         project.board().placements().forEach(p -> placed.add(p.componentId()));
         for (Component c : project.components()) {
@@ -86,6 +87,27 @@ public final class DesignValidator {
             }
         }
         return List.copyOf(findings);
+    }
+
+    /** A hierarchical port whose net has no pin outside the child sheet's subtree is not wired up in the parent. */
+    private static void ports(Project project, List<Finding> findings) {
+        Map<UUID, UUID> sheetOfPin = new HashMap<>();
+        project.components().forEach(c -> c.pins().forEach(p -> sheetOfPin.put(p.id(), c.sheetId())));
+        for (Net net : project.nets()) {
+            Set<UUID> reported = new HashSet<>();
+            for (var label : net.labels()) {
+                UUID sheet = project.sheetOf(label);
+                if (!label.port() || !reported.add(sheet)) {
+                    continue;
+                }
+                Set<UUID> inside = new HashSet<>(project.subtree(sheet));
+                if (net.pinIds().stream().allMatch(p -> inside.contains(sheetOfPin.get(p)))) {
+                    findings.add(new Finding("SCH_PORT_UNCONNECTED", "WARNING", "Port " + net.name() + " of sheet "
+                            + project.sheet(sheet).name() + " is not connected outside that sheet.",
+                            List.of(label.id(), net.id())));
+                }
+            }
+        }
     }
 
     private static void logic(Project project, Map<UUID, Net> netOfPin, List<Finding> findings) {

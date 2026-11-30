@@ -11,7 +11,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 public final class Design {
-    public static final String SCHEMA_VERSION = "0.6";
+    public static final String SCHEMA_VERSION = "0.7";
     /** Kind of user-defined parts without a simulation model; drawn as a box with pins on both sides. */
     public static final String GENERIC_KIND = "generic";
     /** Project-local part definitions use this ID prefix, so they never collide with built-in definitions. */
@@ -200,11 +200,44 @@ public final class Design {
         }
     }
 
-    public record Sheet(UUID id, String name) {
+    /** Sheets nest at most this deep; a root sheet is depth 1. */
+    public static final int MAX_SHEET_DEPTH = 8;
+    /** Spacing of sheet pins along the edges of a sheet symbol. */
+    public static final double SHEET_PIN_PITCH_MM = 5;
+
+    /**
+     * A schematic sheet. Root sheets have no parent; a child sheet ({@code parentId}) is drawn on its parent as a
+     * sheet symbol: a box with its top-left corner at {@code symbol.at()}. Nets stay project-wide, so hierarchy is
+     * organisational and the child's hierarchical ports are shown as sheet pins on the symbol.
+     */
+    public record Sheet(UUID id, String name, UUID parentId, SheetSymbol symbol) {
         public Sheet {
             Objects.requireNonNull(id, "Sheet ID");
             name = text(name, "Sheet name");
+            require((parentId == null) == (symbol == null),
+                    "A child sheet needs a sheet symbol on its parent; a root sheet has none");
+            require(!id.equals(parentId), "A sheet cannot be its own parent");
         }
+
+        public Sheet(UUID id, String name) {
+            this(id, name, null, null);
+        }
+
+        public Sheet renamed(String nextName) {
+            return new Sheet(id, nextName, parentId, symbol);
+        }
+    }
+
+    public record SheetSymbol(Point at, double widthMm, double heightMm) {
+        public SheetSymbol {
+            Objects.requireNonNull(at, "Sheet symbol position");
+            require(Double.isFinite(widthMm) && Double.isFinite(heightMm) && widthMm >= 10 && heightMm >= 10
+                    && widthMm <= 1000 && heightMm <= 1000, "Sheet symbols are 10 to 1000 mm wide and high");
+        }
+    }
+
+    /** A sheet pin on a child sheet's symbol, joined to the child's hierarchical port(s) of the same net. */
+    public record SheetPin(UUID netId, String net, Point at, String side) {
     }
 
     public record Component(UUID id, UUID sheetId, String reference, Definition definition,
@@ -276,14 +309,22 @@ public final class Design {
      * so equal labels on different sheets connect across sheets (global labels). {@code sheetId} places a free
      * label; when null it is the sheet of its pin, or the first sheet.
      */
-    public record NetLabel(UUID id, UUID pinId, Point at, UUID sheetId) {
+    /**
+     * {@code port} marks a hierarchical port: a label on a child sheet that its parent sees as a sheet pin on the
+     * child's sheet symbol.
+     */
+    public record NetLabel(UUID id, UUID pinId, Point at, UUID sheetId, boolean port) {
         public NetLabel {
             Objects.requireNonNull(id, "Net label ID");
             require((pinId == null) != (at == null), "A net label is attached to a pin or placed at a point");
         }
 
+        public NetLabel(UUID id, UUID pinId, Point at, UUID sheetId) {
+            this(id, pinId, at, sheetId, false);
+        }
+
         public NetLabel(UUID id, UUID pinId, Point at) {
-            this(id, pinId, at, null);
+            this(id, pinId, at, null, false);
         }
     }
 
@@ -490,6 +531,18 @@ public final class Design {
             Set<UUID> sheetIds = new HashSet<>(sheets.stream().map(Sheet::id).toList());
             unique(sheets.stream().map(s -> s.name().toLowerCase(java.util.Locale.ROOT)).toList(), "sheet name");
             require(sheets.size() <= 100, "A project supports at most 100 sheets");
+            require(sheets.getFirst().parentId() == null, "The first sheet must be a root sheet");
+            Map<UUID, UUID> parents = new HashMap<>();
+            sheets.forEach(s -> parents.put(s.id(), s.parentId()));
+            for (var sheet : sheets) {
+                require(sheet.parentId() == null || sheetIds.contains(sheet.parentId()),
+                        "Sheet references a missing parent sheet");
+                int depth = 1;
+                for (UUID up = sheet.parentId(); up != null; up = parents.get(up)) {
+                    require(++depth <= MAX_SHEET_DEPTH, "Sheets nest at most " + MAX_SHEET_DEPTH
+                            + " levels deep and cannot form a cycle");
+                }
+            }
             Map<UUID, UUID> pinSheets = new HashMap<>();
             Set<UUID> pinIds = new HashSet<>();
             Map<UUID, Component> byId = new HashMap<>();
@@ -534,6 +587,11 @@ public final class Design {
                     require(label.pinId() == null || label.sheetId() == null
                             || label.sheetId().equals(pinSheets.get(label.pinId())),
                             "A pin label must be on the sheet of its pin");
+                    if (label.port()) {
+                        UUID shown = label.sheetId() != null ? label.sheetId() : label.pinId() != null
+                                ? pinSheets.get(label.pinId()) : sheets.getFirst().id();
+                        require(parents.get(shown) != null, "A hierarchical port must be on a child sheet");
+                    }
                 }
             }
             for (var placement : board.placements()) {
@@ -584,6 +642,53 @@ public final class Design {
             UUID from = wire.fromPinId() == null ? null : pinSheets.get(wire.fromPinId());
             UUID to = wire.toPinId() == null ? null : pinSheets.get(wire.toPinId());
             return from != null ? from : to != null ? to : sheets.getFirst().id();
+        }
+
+        /** Sheets directly below {@code sheetId}, in document order. */
+        public List<Sheet> children(UUID sheetId) {
+            return sheets.stream().filter(s -> sheetId.equals(s.parentId())).toList();
+        }
+
+        /** {@code sheetId} and every sheet nested below it, parents before children. */
+        public List<UUID> subtree(UUID sheetId) {
+            var result = new java.util.ArrayList<UUID>();
+            result.add(sheetId);
+            for (int i = 0; i < result.size(); i++) {
+                children(result.get(i)).forEach(c -> result.add(c.id()));
+            }
+            return result;
+        }
+
+        /**
+         * The sheet pins of a child sheet's symbol: one per net with a hierarchical port on that sheet, sorted by net
+         * name, every {@link #SHEET_PIN_PITCH_MM} down the left edge and then the right edge (continuing below the
+         * box when it is too short).
+         */
+        public List<SheetPin> sheetPins(UUID childId) {
+            Sheet child = sheet(childId);
+            if (child.symbol() == null) {
+                return List.of();
+            }
+            var ported = new java.util.TreeMap<String, Net>();
+            Map<UUID, UUID> pinSheets = pinSheets();
+            for (Net net : nets) {
+                if (net.labels().stream().anyMatch(l -> l.port() && childId.equals(l.sheetId() != null ? l.sheetId()
+                        : l.pinId() != null ? pinSheets.get(l.pinId()) : sheets.getFirst().id()))) {
+                    ported.put(net.name(), net);
+                }
+            }
+            SheetSymbol symbol = child.symbol();
+            int perSide = Math.max(1, (int) Math.floor(symbol.heightMm() / SHEET_PIN_PITCH_MM) - 1);
+            var pins = new java.util.ArrayList<SheetPin>();
+            int index = 0;
+            for (Net net : ported.values()) {
+                boolean left = index < perSide;
+                int slot = left ? index : index - perSide;
+                pins.add(new SheetPin(net.id(), net.name(), new Point(symbol.at().xMm() + (left ? 0 : symbol.widthMm()),
+                        symbol.at().yMm() + SHEET_PIN_PITCH_MM * (slot + 1)), left ? "left" : "right"));
+                index++;
+            }
+            return pins;
         }
 
         public Sheet sheet(UUID sheetId) {

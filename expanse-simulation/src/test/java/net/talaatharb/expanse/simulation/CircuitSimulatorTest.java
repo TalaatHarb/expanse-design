@@ -214,6 +214,86 @@ class CircuitSimulatorTest {
         assertThat(inverting.get("INN")).isCloseTo(0, within(1e-3));
     }
 
+    @Test
+    void acSweepOfRcLowPassHasMinus3dbAndMinus45DegreesAtTheCornerFrequency() {
+        place("V1", "builtin.dc-source", Map.of("voltage", "5"));
+        place("R1", "builtin.resistor", Map.of("resistance", "1k"));
+        place("C1", "builtin.capacitor", Map.of("capacitance", "1u"));
+        place("G1", "builtin.ground", Map.of());
+        connect("VIN", "V1.+", "R1.1");
+        connect("OUT", "R1.2", "C1.1");
+        connect("GND", "C1.2", "V1.-", "G1.1");
+        double corner = 1 / (2 * Math.PI * 1e-3);
+        var result = simulator.ac(project, new CircuitSimulator.AcOptions("", 1, 1e5, 20));
+        assertThat(result.source()).isEqualTo("V1");
+        assertThat(result.frequency()).hasSize(101).startsWith(1.0).endsWith(1e5);
+        assertThat(result.operatingPoint().get("OUT")).isCloseTo(5, within(1e-6));
+        assertThat(result.magnitudeDb().get("VIN")).allSatisfy(db -> assertThat(db).isCloseTo(0, within(1e-6)));
+        assertThat(acAt(result, result.magnitudeDb(), "OUT", corner)).isCloseTo(-3.0103, within(0.05));
+        assertThat(acAt(result, result.phaseDeg(), "OUT", corner)).isCloseTo(-45, within(0.5));
+        assertThat(result.magnitudeDb().get("OUT").getFirst()).isCloseTo(0, within(0.01));
+        assertThat(result.magnitudeDb().get("OUT").getLast()).isCloseTo(-55.96, within(0.1));
+        assertThat(result.phaseDeg().get("OUT").getLast()).isCloseTo(-90, within(0.2));
+    }
+
+    @Test
+    void acSweepFindsSeriesRlcResonance() {
+        place("V1", "builtin.dc-source", Map.of("voltage", "0"));
+        place("L1", "builtin.inductor", Map.of("inductance", "10m"));
+        place("C1", "builtin.capacitor", Map.of("capacitance", "1u"));
+        place("R1", "builtin.resistor", Map.of("resistance", "10"));
+        place("G1", "builtin.ground", Map.of());
+        connect("VIN", "V1.+", "L1.1");
+        connect("X", "L1.2", "C1.1");
+        connect("OUT", "C1.2", "R1.1");
+        connect("GND", "R1.2", "V1.-", "G1.1");
+        var result = simulator.ac(project, new CircuitSimulator.AcOptions("V1", 100, 1e4, 200));
+        var out = result.magnitudeDb().get("OUT");
+        int peak = out.indexOf(out.stream().max(Double::compare).orElseThrow());
+        assertThat(result.frequency().get(peak)).isCloseTo(1 / (2 * Math.PI * Math.sqrt(1e-8)), withinPercentage(1));
+        assertThat(out.get(peak)).isCloseTo(0, within(0.1));
+        assertThat(acAt(result, result.phaseDeg(), "OUT", 1591.55)).isCloseTo(0, within(2.0));
+    }
+
+    @Test
+    void acSweepLinearisesOpAmpsAroundTheirOperatingPoint() {
+        opAmp(true, "10k", "20k");
+        var linear = simulator.ac(project, new CircuitSimulator.AcOptions("VS", 10, 1e3, 5));
+        assertThat(linear.magnitudeDb().get("OUT")).allSatisfy(db -> assertThat(db).isCloseTo(6.02, within(0.01)));
+        assertThat(Math.abs(linear.phaseDeg().get("OUT").getFirst())).isCloseTo(180, within(0.01));
+        opAmp(true, "1k", "100k");
+        var clipped = simulator.ac(project, new CircuitSimulator.AcOptions("VS", 10, 1e3, 5));
+        assertThat(clipped.magnitudeDb().get("OUT").getFirst()).isLessThan(-20);
+    }
+
+    @Test
+    void acSweepRejectsBadRangesAndStimuli() {
+        place("V1", "builtin.dc-source", Map.of("voltage", "5"));
+        place("R1", "builtin.resistor", Map.of("resistance", "1k"));
+        place("G1", "builtin.ground", Map.of());
+        connect("VIN", "V1.+", "R1.1");
+        connect("GND", "R1.2", "V1.-", "G1.1");
+        assertThatThrownBy(() -> simulator.ac(project, new CircuitSimulator.AcOptions("", 10, 1, 10)))
+                .hasFieldOrPropertyWithValue("code", "SIM_INVALID_REQUEST");
+        assertThatThrownBy(() -> simulator.ac(project, new CircuitSimulator.AcOptions("", 1e-3, 1e9, 1000)))
+                .hasFieldOrPropertyWithValue("code", "SIM_TOO_LARGE");
+        assertThatThrownBy(() -> simulator.ac(project, new CircuitSimulator.AcOptions("R1", 1, 10, 10)))
+                .hasFieldOrPropertyWithValue("code", "SIM_INVALID_REQUEST");
+    }
+
+    private static double acAt(CircuitSimulator.AcResult result, Map<String, List<Double>> series, String node,
+                               double frequency) {
+        List<Double> f = result.frequency();
+        List<Double> values = series.get(node);
+        for (int i = 1; i < f.size(); i++) {
+            if (f.get(i) >= frequency) {
+                double t = Math.log(frequency / f.get(i - 1)) / Math.log(f.get(i) / f.get(i - 1));
+                return values.get(i - 1) + t * (values.get(i) - values.get(i - 1));
+            }
+        }
+        return values.getLast();
+    }
+
     /**
      * Op-amp on ±15 V with a 2 V input. Non-inverting: IN+ driven, {@code rIn} from IN- to ground (0 = follower);
      * inverting: IN+ grounded, {@code rIn} from the input to IN-. {@code rF} is always OUT to IN-.

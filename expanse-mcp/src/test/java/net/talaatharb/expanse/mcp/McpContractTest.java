@@ -320,7 +320,7 @@ class McpContractTest {
         var schema = WorkbenchTools.operationsSchema();
         @SuppressWarnings("unchecked")
         var variants = (List<Map<String, Object>>) ((Map<String, Object>) schema.get("items")).get("oneOf");
-        assertThat(variants).hasSize(35);
+        assertThat(variants).hasSize(36);
         var place = variants.stream().filter(v -> ((Map<?, ?>) v.get("properties")).get("op")
                 .equals(Map.of("const", "place_component"))).findFirst().orElseThrow();
         assertThat((List<Object>) place.get("required"))
@@ -343,6 +343,16 @@ class McpContractTest {
         assertThat(trimmed.logicSeries().get("Q")).hasSize(3);
         assertThat(trimmed.logicLevels()).containsEntry("CLK", "1");
         assertThat(trimmed.warnings()).singleElement().asString().contains("CLK").doesNotContain("Q,");
+
+        var ac = new SimulationReport(UUID.randomUUID(), 1, "ac", "e", "m", Map.of("OUT", 0.0), Map.of(), Map.of(),
+                List.of(), Map.of(), Map.of(), Map.of(), Map.of(), List.of(), List.of(), "V1", time,
+                Map.of("OUT", time), Map.of("OUT", time));
+        var sweep = WorkbenchTools.downsample(ac, 11);
+        assertThat(sweep.frequencyHz()).hasSize(11).startsWith(0.0).endsWith(1.0);
+        assertThat(sweep.magnitudeDb().get("OUT")).isEqualTo(sweep.frequencyHz());
+        assertThat(sweep.phaseDeg().get("OUT")).isEqualTo(sweep.frequencyHz());
+        assertThat(sweep.acSource()).isEqualTo("V1");
+        assertThat(sweep.warnings()).singleElement().asString().contains("AC sweep");
     }
 
     private static Map<String, SyncToolSpecification> byName(List<SyncToolSpecification> specifications) {

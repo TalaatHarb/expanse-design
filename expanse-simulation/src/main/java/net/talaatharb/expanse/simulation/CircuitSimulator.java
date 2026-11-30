@@ -17,8 +17,8 @@ import net.talaatharb.expanse.domain.DesignException;
 import net.talaatharb.expanse.domain.Logic;
 
 /**
- * A small modified-nodal-analysis simulator for the built-in parts: DC operating point and fixed-step
- * backward-Euler transient analysis. Transistors use simplified large-signal models (Ebers-Moll transport
+ * A small modified-nodal-analysis simulator for the built-in parts: DC operating point, fixed-step
+ * backward-Euler transient analysis and small-signal AC analysis around the operating point. Transistors use simplified large-signal models (Ebers-Moll transport
  * for BJTs, Shichman-Hodges level 1 for MOSFETs) without junction capacitances.
  * Pin currents are reported as current flowing into the component at that pin.
  */
@@ -28,6 +28,10 @@ public final class CircuitSimulator {
     public static final int MAX_UNKNOWNS = 250;
     public static final int MAX_STEPS = 20_000;
     public static final int MAX_POINTS = 2_000;
+    public static final int MAX_AC_POINTS = 1_000;
+    public static final double MAX_AC_FREQUENCY_HZ = 1e12;
+    /** Reported magnitude floor for nodes the stimulus does not reach. */
+    static final double AC_FLOOR_DB = -300;
     private static final double GMIN = 1e-12;
     static final double VT = 0.025852;
     private static final double OFF_CONDUCTANCE = 1e-12;
@@ -70,6 +74,84 @@ public final class CircuitSimulator {
                          Map<String, List<Double>> currentSeries, List<String> warnings) {
     }
 
+    /**
+     * A logarithmic small-signal sweep: {@code source} (a voltage source or power rail reference; blank picks the
+     * first voltage source by reference) gets a 1 V, 0 degree stimulus and every other source is an AC short.
+     */
+    public record AcOptions(String source, double startHz, double stopHz, int pointsPerDecade) {
+    }
+
+    /**
+     * Node responses to the 1 V stimulus, so magnitudes are transfer functions in dB (20 log10 |V|) and phases
+     * are in degrees within (-180, 180]. {@code operatingPoint} holds the DC node voltages the circuit was
+     * linearised around.
+     */
+    public record AcResult(String engine, String models, String source, Map<String, Double> operatingPoint,
+                           List<Double> frequency, Map<String, List<Double>> magnitudeDb,
+                           Map<String, List<Double>> phaseDeg, List<String> warnings) {
+    }
+
+    public AcResult ac(Project project, AcOptions options) {
+        double start = options.startHz();
+        double stop = options.stopHz();
+        if (!Double.isFinite(start) || !Double.isFinite(stop) || !(start > 0) || !(stop > start)
+                || stop > MAX_AC_FREQUENCY_HZ || options.pointsPerDecade() < 1 || options.pointsPerDecade() > 1000) {
+            throw new DesignException("SIM_INVALID_REQUEST", "AC analysis needs 0 < startFrequency < stopFrequency <= "
+                    + MAX_AC_FREQUENCY_HZ + " Hz and 1-1000 points per decade");
+        }
+        int points = (int) Math.ceil(Math.log10(stop / start) * options.pointsPerDecade() - 1e-9) + 1;
+        if (points > MAX_AC_POINTS) {
+            throw new DesignException("SIM_TOO_LARGE", "AC sweep needs " + points + " points; the limit is "
+                    + MAX_AC_POINTS);
+        }
+        Circuit circuit = new Circuit(project);
+        Element.Source stimulus = circuit.acSource(options.source());
+        boolean[] states = switchStates(circuit, Options.operatingPoint(), 0);
+        double[] x = circuit.settledOperatingPoint(states);
+        double[][] g = circuit.smallSignal(x, states);
+        int n = circuit.size();
+        List<Double> frequency = new ArrayList<>();
+        Map<String, List<Double>> magnitude = new LinkedHashMap<>();
+        Map<String, List<Double>> phase = new LinkedHashMap<>();
+        for (int i = 0; i < points; i++) {
+            double f = i == points - 1 ? stop : start * Math.pow(stop / start, i / (double) (points - 1));
+            double omega = 2 * Math.PI * f;
+            double[][] b = new double[n][n];
+            for (Element element : circuit.elements) {
+                if (element instanceof Element.Capacitor c) {
+                    Circuit.conductance(b, c.a(), c.b(), omega * c.c());
+                } else if (element instanceof Element.Inductor l) {
+                    b[l.branch()][l.branch()] -= omega * l.l();
+                }
+            }
+            double[][] block = new double[2 * n][2 * n];
+            for (int r = 0; r < n; r++) {
+                for (int k = 0; k < n; k++) {
+                    block[r][k] = g[r][k];
+                    block[r][k + n] = -b[r][k];
+                    block[r + n][k] = b[r][k];
+                    block[r + n][k + n] = g[r][k];
+                }
+            }
+            double[] rhs = new double[2 * n];
+            rhs[stimulus.branch()] = 1;
+            double[] z = DenseSolver.solve(block, rhs);
+            frequency.add(f);
+            circuit.nodeIndex.forEach((name, index) -> {
+                double re = z[index];
+                double im = z[index + n];
+                double abs = Math.hypot(re, im);
+                magnitude.computeIfAbsent(name, k -> new ArrayList<>())
+                        .add(abs > 0 ? Math.max(AC_FLOOR_DB, Circuit.clean(20 * Math.log10(abs))) : AC_FLOOR_DB);
+                phase.computeIfAbsent(name, k -> new ArrayList<>())
+                        .add(abs > 1e-15 ? Circuit.clean(Math.toDegrees(Math.atan2(im, re))) : 0.0);
+            });
+        }
+        return new AcResult(ENGINE + " " + VERSION, circuit.models() + "; AC linearised at the operating point "
+                + "(switches, logic and 555 outputs frozen)", stimulus.component().reference(), circuit.voltages(x),
+                frequency, magnitude, phase, List.copyOf(circuit.warnings));
+    }
+
     public Result simulate(Project project, Options options) {
         Circuit circuit = new Circuit(project);
         for (SwitchEvent event : options.switchEvents()) {
@@ -87,7 +169,7 @@ public final class CircuitSimulator {
                     power(circuit, x, pins), List.of(), Map.of(), Map.of(), List.copyOf(circuit.warnings));
         }
         if (!"transient".equals(options.analysis())) {
-            throw new DesignException("SIM_INVALID_REQUEST", "Analysis must be op, transient or logic");
+            throw new DesignException("SIM_INVALID_REQUEST", "Analysis must be op, transient, ac or logic");
         }
         double h = options.timeStepS();
         double stop = options.stopTimeS();
@@ -452,6 +534,42 @@ public final class CircuitSimulator {
 
         int size() {
             return nodes + branches;
+        }
+
+        Element.Source acSource(String reference) {
+            List<Element.Source> sources = elements.stream()
+                    .filter(e -> e instanceof Element.Source s && Set.of("voltage-source", "power-rail")
+                            .contains(s.component().definition().kind()))
+                    .map(Element.Source.class::cast)
+                    .sorted(java.util.Comparator.comparing(s -> s.component().reference()))
+                    .toList();
+            if (reference == null || reference.isBlank()) {
+                return sources.stream().filter(s -> s.component().definition().kind().equals("voltage-source"))
+                        .findFirst().orElseThrow(() -> new DesignException("SIM_INVALID_REQUEST",
+                                "AC analysis needs a voltage source as its stimulus"));
+            }
+            return sources.stream().filter(s -> s.component().reference().equals(reference)).findFirst()
+                    .orElseThrow(() -> new DesignException("SIM_INVALID_REQUEST", "AC source " + reference
+                            + " is not a voltage source or a power rail with its own net"));
+        }
+
+        /** The real part of the AC system: every element linearised at {@code x}; reactances are added per frequency. */
+        double[][] smallSignal(double[] x, boolean[] states) {
+            int n = size();
+            double[][] a = new double[n][n];
+            double[] ignored = new double[n];
+            for (int i = 0; i < nodes; i++) {
+                a[i][i] += GMIN;
+            }
+            opAmpMinSlope = 0;
+            try {
+                for (Element element : elements) {
+                    stamp(element, a, ignored, x, null, 0, states, 1.0);
+                }
+            } finally {
+                opAmpMinSlope = OPAMP_MIN_SLOPE;
+            }
+            return a;
         }
 
         String models() {
@@ -1005,7 +1123,7 @@ public final class CircuitSimulator {
             return node < 0 ? 0 : x[node];
         }
 
-        private static void conductance(double[][] a, int p, int q, double g) {
+        static void conductance(double[][] a, int p, int q, double g) {
             if (p >= 0) {
                 a[p][p] += g;
             }

@@ -343,6 +343,55 @@ class ProjectWorkflowTest {
                 .isInstanceOf(DesignException.class);
     }
 
+    @Test
+    void childSheetsNestShowPortsAsSheetPinsConnectToTheParentAndDeleteAsASubtree() {
+        UUID id = project.id();
+        var created = service.apply(id, new ChangeSet(0, List.of(
+                AddSheetOp.child("Filter", "Main"),
+                new AddSheetOp("Stage", "Filter", 10.0, 10.0, 40.0, 30.0)))).created();
+        UUID filter = created.get(0).id();
+        UUID stage = created.get(1).id();
+        var sheets = service.get(id).sheets();
+        UUID main = sheets.getFirst().id();
+        assertThat(sheets).extracting(SheetView::parentId).containsExactly(null, main, filter);
+        assertThat(sheets.get(1).symbol()).isEqualTo(new SheetSymbolView(new PointView(20, 20), 30, 20));
+        assertThatThrownBy(() -> service.apply(id, new ChangeSet(1, List.of(
+                new AddSheetOp("Loose", null, 1.0, 1.0, null, null))))).isInstanceOf(DesignException.class);
+
+        service.apply(id, new ChangeSet(1, List.of(
+                new PlaceOp("builtin.resistor", "R1", 0, 0, 0, null, filter),
+                new PlaceOp("builtin.resistor", "R2", 0, 20, 0, null, filter),
+                new PlaceOp("builtin.resistor", "R9", 0, 0, 0, null, null),
+                new PlaceNetLabelOp("OUT", "R1.2", null, null, null, null, true),
+                new PlaceNetLabelOp("IN", "R2.1", null, null, null, null, true))));
+        assertThat(service.get(id).sheets().get(1).pins()).extracting(SheetPinView::net, SheetPinView::point)
+                .containsExactly(tuple("IN", new PointView(20, 25)), tuple("OUT", new PointView(20, 30)));
+        assertThat(net(id, "OUT").labels()).singleElement().satisfies(l -> assertThat(l.port()).isTrue());
+        assertThat(service.validate(id).diagnostics()).filteredOn(d -> d.code().equals("SCH_PORT_UNCONNECTED"))
+                .hasSize(2);
+        assertThatThrownBy(() -> service.apply(id, new ChangeSet(2, List.of(
+                new PlaceNetLabelOp("TOP", "R9.1", null, null, null, null, true)))))
+                .isInstanceOf(DesignException.class).hasMessageContaining("child sheet");
+
+        service.apply(id, new ChangeSet(2, List.of(
+                new DrawWireOp("R9.2", null, "OUT", List.of(new PointView(20, 30)), null),
+                new MoveSheetSymbolOp("Filter", 50.0, null, null, 40.0))));
+        assertThat(net(id, "OUT").pinIds()).hasSize(2);
+        assertThat(service.validate(id).diagnostics()).filteredOn(d -> d.code().equals("SCH_PORT_UNCONNECTED"))
+                .singleElement().satisfies(d -> assertThat(d.message()).contains("IN"));
+        assertThat(service.get(id).sheets().get(1).symbol()).isEqualTo(new SheetSymbolView(new PointView(50, 20), 30, 40));
+
+        String saved = service.exportProject(id).json();
+        assertThat(saved).contains("\"parentId\"", "\"port\" : true");
+        assertThat(json.write(json.read(saved))).isEqualTo(saved);
+
+        service.apply(id, new ChangeSet(3, List.of(new DeleteSheetOp("Filter"))));
+        var after = service.get(id);
+        assertThat(after.sheets()).extracting(SheetView::name).containsExactly("Main");
+        assertThat(after.components()).extracting(ComponentView::reference).containsExactly("R9");
+        assertThat(stage).isNotNull();
+    }
+
     private NetView net(UUID projectId, String name) {
         return service.get(projectId).nets().stream().filter(n -> n.name().equals(name)).findFirst().orElseThrow();
     }
@@ -438,7 +487,7 @@ class ProjectWorkflowTest {
         Project reopened = json.read(saved);
         assertThat(reopened).isEqualTo(repository.get(project.id()));
         assertThat(json.write(reopened)).isEqualTo(saved);
-        assertThat(reopened.schemaVersion()).isEqualTo("0.6");
+        assertThat(reopened.schemaVersion()).isEqualTo("0.7");
 
         assertThatThrownBy(() -> service.importProject(new Document(saved)))
                 .isInstanceOfSatisfying(DesignException.class, e -> assertThat(e.code()).isEqualTo("PROJECT_EXISTS"));
@@ -487,7 +536,7 @@ class ProjectWorkflowTest {
     @Test
     void importRejectsUnsupportedUnknownMissingAndMalformedDataWithoutOverwriting() {
         String original = service.exportProject(project.id()).json();
-        assertThatThrownBy(() -> json.read(original.replace("\"0.6\"", "\"99.0\"")))
+        assertThatThrownBy(() -> json.read(original.replace("\"0.7\"", "\"99.0\"")))
                 .isInstanceOfSatisfying(DesignException.class,
                         e -> assertThat(e.code()).isEqualTo("UNSUPPORTED_SCHEMA"));
         assertThatThrownBy(() -> json.read(original.replaceFirst("\\{", "{\"unknown\":true,")))

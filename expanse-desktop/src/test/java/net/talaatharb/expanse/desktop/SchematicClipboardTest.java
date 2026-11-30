@@ -94,4 +94,22 @@ class SchematicClipboardTest {
         assertThat(SchematicClipboard.prefix("42")).isEqualTo("X");
         assertThat(SchematicClipboard.nextReference("D", java.util.Set.of("D1", "D7", "DX3", "R9"))).isEqualTo("D8");
     }
+
+    @Test
+    void sheetTreeOrdersChildrenUnderTheirParentsAndSymbolsGrowForOverflowingPins() {
+        var root = new SheetView(UUID.randomUUID(), "Main", null, null, List.of());
+        var other = new SheetView(UUID.randomUUID(), "Other", null, null, List.of());
+        var symbol = new SheetSymbolView(new PointView(20, 20), 30, 10);
+        var amp = new SheetView(UUID.randomUUID(), "Amp", root.id(), symbol, List.of(
+                new SheetPinView(UUID.randomUUID(), "IN", new PointView(20, 25), "left"),
+                new SheetPinView(UUID.randomUUID(), "OUT", new PointView(50, 40), "right")));
+        var stage = new SheetView(UUID.randomUUID(), "Stage", amp.id(), symbol, List.of());
+        var sheets = List.of(root, other, stage, amp);
+
+        assertThat(SchematicPane.treeOrder(sheets)).containsExactly(root, amp, stage, other);
+        assertThat(SchematicPane.depth(sheets, stage)).isEqualTo(2);
+        assertThat(SchematicPane.depth(sheets, other)).isZero();
+        assertThat(SchematicPane.symbolHeight(amp)).as("pin at y=40 extends the 10 mm box").isEqualTo(25);
+        assertThat(SchematicPane.symbolHeight(stage)).isEqualTo(10);
+    }
 }

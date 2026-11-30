@@ -73,41 +73,68 @@ public final class SchematicEditor {
         return withNets(project, components, shrink(project.nets(), pins), placements);
     }
 
-    // ---- Sheets (flat hierarchy: nets are project-wide, equal labels connect across sheets) ----
+    // ---- Sheets (nets are project-wide; equal labels connect across sheets; child sheets nest under a parent) ----
 
     public Project addSheet(Project project, UUID sheetId, String name) {
+        return addSheet(project, sheetId, name, null, null);
+    }
+
+    /** Adds a root sheet, or a child of {@code parentId} drawn on it as {@code symbol} (a default box when null). */
+    public Project addSheet(Project project, UUID sheetId, String name, UUID parentId, Design.SheetSymbol symbol) {
+        if (parentId != null) {
+            project.sheet(parentId);
+            if (symbol == null) {
+                symbol = new Design.SheetSymbol(new Point(20, 20), 30, 20);
+            }
+        } else {
+            Design.require(symbol == null, "A root sheet has no sheet symbol");
+        }
         var sheets = new ArrayList<>(project.sheets());
-        sheets.add(new Design.Sheet(sheetId, name));
+        sheets.add(new Design.Sheet(sheetId, name, parentId, symbol));
         return project.withSheets(sheets, project.components(), project.nets(), project.board());
     }
 
     public Project renameSheet(Project project, UUID sheetId, String name) {
         project.sheet(sheetId);
         var sheets = project.sheets().stream()
-                .map(s -> s.id().equals(sheetId) ? new Design.Sheet(sheetId, name) : s).toList();
+                .map(s -> s.id().equals(sheetId) ? s.renamed(name) : s).toList();
         return project.withSheets(sheets, project.components(), project.nets(), project.board());
     }
 
-    /** Deletes a sheet with its components and the wires and labels drawn on it; the last sheet cannot go. */
+    /** Moves and/or resizes a child sheet's symbol on its parent. */
+    public Project moveSheetSymbol(Project project, UUID sheetId, Design.SheetSymbol symbol) {
+        Design.Sheet sheet = project.sheet(sheetId);
+        require(sheet.parentId() != null, "ROOT_SHEET", "Sheet " + sheet.name() + " is a root sheet without a symbol");
+        var sheets = project.sheets().stream().map(s -> s.id().equals(sheetId)
+                ? new Design.Sheet(s.id(), s.name(), s.parentId(), symbol) : s).toList();
+        return project.withSheets(sheets, project.components(), project.nets(), project.board());
+    }
+
+    /**
+     * Deletes a sheet and every sheet nested below it, with their components and the wires and labels drawn on them;
+     * the last root sheet cannot go.
+     */
     public Project deleteSheet(Project project, UUID sheetId) {
         project.sheet(sheetId);
-        require(project.sheets().size() > 1, "LAST_SHEET", "A project needs at least one sheet");
+        Set<UUID> doomed = new HashSet<>(project.subtree(sheetId));
+        require(project.sheets().stream().anyMatch(s -> !doomed.contains(s.id()) && s.parentId() == null),
+                "LAST_SHEET", "A project needs at least one root sheet");
         Project next = project;
         for (var c : project.components()) {
-            if (c.sheetId().equals(sheetId)) {
+            if (doomed.contains(c.sheetId())) {
                 next = delete(next, c.id());
             }
         }
         final Project trimmed = next;
         var nets = new ArrayList<Net>();
         for (Net n : trimmed.nets()) {
-            var wires = n.wires().stream().filter(w -> !trimmed.sheetOf(w).equals(sheetId)).toList();
-            var labels = n.labels().stream().filter(l -> !trimmed.sheetOf(l).equals(sheetId)).toList();
+            var wires = n.wires().stream().filter(w -> !doomed.contains(trimmed.sheetOf(w))).toList();
+            var labels = n.labels().stream().filter(l -> !doomed.contains(trimmed.sheetOf(l))).toList();
             if (n.pinIds().size() >= 2 || (n.pinIds().size() == 1 && !labels.isEmpty())) {
                 nets.add(new Net(n.id(), n.name(), n.pinIds(), wires, labels));
             }
         }
-        var sheets = trimmed.sheets().stream().filter(s -> !s.id().equals(sheetId)).toList();
+        var sheets = trimmed.sheets().stream().filter(s -> !doomed.contains(s.id())).toList();
         Set<UUID> netIds = new HashSet<>(nets.stream().map(Net::id).toList());
         var withNets = trimmed.withSheets(sheets, trimmed.components(), nets,
                 trimmed.board().onlyNets(netIds));
@@ -164,6 +191,12 @@ public final class SchematicEditor {
     /** As above; a free label ({@code at}) is shown on {@code sheetId}, or the first sheet when null. */
     public Project placeLabel(Project project, UUID labelId, String name, UUID pinId, UUID netId, Point at,
                               UUID sheetId) {
+        return placeLabel(project, labelId, name, pinId, netId, at, sheetId, false);
+    }
+
+    /** As above; {@code port} makes the label a hierarchical port, shown as a sheet pin on the sheet's symbol. */
+    public Project placeLabel(Project project, UUID labelId, String name, UUID pinId, UUID netId, Point at,
+                              UUID sheetId, boolean port) {
         Design.require((pinId == null) != (netId == null), "Label a pin, or a point on a net");
         Design.require(netId == null || at != null, "A label on a net needs a point");
         Net source;
@@ -180,7 +213,7 @@ public final class SchematicEditor {
         if (sheetId != null) {
             project.sheet(sheetId);
         }
-        var label = new NetLabel(labelId, pinId, pinId == null ? at : null, pinId == null ? sheetId : null);
+        var label = new NetLabel(labelId, pinId, pinId == null ? at : null, pinId == null ? sheetId : null, port);
         Net target = project.nets().stream().filter(n -> n.name().equals(name) && n != source).findFirst()
                 .orElse(null);
         var merged = new ArrayList<Net>();

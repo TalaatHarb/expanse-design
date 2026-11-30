@@ -226,6 +226,17 @@ public final class ProjectService {
                     Map.of(), Map.of(), List.of(), Map.of(), Map.of(), logic.levels(), series, logic.warnings(),
                     diagnostics(project));
         }
+        if ("ac".equals(request.analysis())) {
+            var ac = simulator.ac(project, new CircuitSimulator.AcOptions(request.acSource(),
+                    request.startFrequencyHz() == null ? 1 : request.startFrequencyHz(),
+                    request.stopFrequencyHz() == null ? 1e6 : request.stopFrequencyHz(),
+                    request.pointsPerDecade() == null ? 20 : request.pointsPerDecade()));
+            LOG.info("action=simulation.run project={} revision={} analysis=ac points={} outcome=success", id,
+                    project.revision(), ac.frequency().size());
+            return new SimulationReport(id, project.revision(), "ac", ac.engine(), ac.models(), ac.operatingPoint(),
+                    Map.of(), Map.of(), List.of(), Map.of(), Map.of(), Map.of(), Map.of(), ac.warnings(),
+                    diagnostics(project), ac.source(), ac.frequency(), ac.magnitudeDb(), ac.phaseDeg());
+        }
         var options = new CircuitSimulator.Options(request.analysis(), stop,
                 request.timeStepS() == null ? 0 : request.timeStepS(),
                 Boolean.TRUE.equals(request.zeroInitialConditions()), events);
@@ -464,7 +475,7 @@ public final class ProjectService {
     public List<Capability> capabilities() {
         return List.of(
                 new Capability("project.lifecycle", true,
-                        "Revisioned projects, canonical JSON 0.6 import/export with 0.1-0.5 migration"),
+                        "Revisioned projects, canonical JSON 0.7 import/export with 0.1-0.6 migration"),
                 new Capability("schematic.basic", true,
                         "R, L, C, sources, rails, ground, switches, BJTs and MOSFETs with typed parameters"),
                 new Capability("schematic.wires", true, "Wire graphics with bends, free ends and junctions"),
