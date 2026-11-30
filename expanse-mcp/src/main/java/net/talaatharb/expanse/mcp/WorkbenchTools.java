@@ -39,6 +39,7 @@ import net.talaatharb.expanse.dto.ApiModels.*;
 public final class WorkbenchTools {
     private static final Map<String, Object> UUID_SCHEMA = Map.of("type", "string", "format", "uuid");
     private static final Map<String, Object> TEXT = Map.of("type", "string", "minLength", 1, "maxLength", 200);
+    private static final Map<String, Object> COMMENT = Map.of("type", "string", "minLength", 1, "maxLength", 4000);
     private static final Map<String, Object> NUMBER = Map.of("type", "number");
     private static final Map<String, Object> ROTATION = Map.of("type", "integer", "enum", List.of(0, 90, 180, 270));
     private static final Map<String, Object> OFFSET = Map.of("type", "integer", "minimum", 0);
@@ -88,6 +89,29 @@ public final class WorkbenchTools {
         // ---- Read-only inspection ----
         add(tools, "design.get_capabilities", "Capabilities", "List available and unavailable workbench capabilities.",
                 Kind.READ, List.of(), args -> api.capabilities());
+        add(tools, "design.whoami", "Who am I", "Show the identity the server authenticated this bridge as: stable "
+                        + "principal ID, display name, authentication (token or oauth2), issuer and whether it may edit.",
+                Kind.READ, List.of(), args -> api.me());
+        add(tools, "project.list_members", "Project members",
+                "List who can access a project and their role (OWNER, EDITOR or VIEWER). Empty when the server runs "
+                        + "in token mode, where projects are not private (see design.whoami projectSharing).",
+                Kind.READ, List.of(req("projectId", UUID_SCHEMA)), args -> api.members(args.uuid("projectId")));
+        add(tools, "user.search", "Search users",
+                "Find users to share a project with by name, email or principal ID (at least two characters). Only "
+                        + "users who have signed in to this server at least once are listed.",
+                Kind.READ, List.of(req("query", TEXT)), args -> api.users(args.string("query")));
+        add(tools, "project.list_revisions", "Revision attribution",
+                "List who stored each revision of a project, when, and a one-line summary of the change, newest "
+                        + "first (limit defaults to 20).",
+                Kind.READ, List.of(req("projectId", UUID_SCHEMA), opt("limit", LIMIT)),
+                args -> api.revisions(args.uuid("projectId"), args.integer("limit", 1, 100, 20)));
+        add(tools, "comment.list", "List comments",
+                "List a project's review comments, oldest first. Root comments carry the componentId they are pinned "
+                        + "to (null: the whole project) and a resolved flag; replies carry their root's parentId.",
+                Kind.READ, List.of(req("projectId", UUID_SCHEMA)), args -> api.comments(args.uuid("projectId")));
+        add(tools, "project.get_presence", "Who has the project open",
+                "List the users who currently have the project open in a client, and its latest revision.",
+                Kind.READ, List.of(req("projectId", UUID_SCHEMA)), args -> api.presence(args.uuid("projectId")));
         add(tools, "project.list", "List projects", "List projects ordered by stable ID (offset defaults to 0, limit to 50).",
                 Kind.READ, List.of(opt("offset", OFFSET), opt("limit", LIMIT)),
                 args -> api.projects(args.integer("offset", 0, Integer.MAX_VALUE, 0), args.integer("limit", 1, 100, 50)));
@@ -513,6 +537,26 @@ public final class WorkbenchTools {
                 Kind.WRITE, List.of(req("projectId", UUID_SCHEMA), req("expectedRevision", REVISION)),
                 args -> trim(api.redo(args.uuid("projectId"), new HistoryStep(args.longValue("expectedRevision"))),
                         false));
+        add(tools, "comment.add", "Add comment",
+                "Leave a review comment pinned to a component (UUID or reference such as R1), on the whole project "
+                        + "(omit component), or reply to a thread (parentId of its first comment). Comments do not "
+                        + "change the design or its revision.",
+                Kind.WRITE, List.of(req("projectId", UUID_SCHEMA), opt("component", TEXT), opt("parentId", UUID_SCHEMA),
+                        req("body", COMMENT)),
+                args -> {
+                    UUID projectId = args.uuid("projectId");
+                    UUID component = args.has("component") ? componentId(projectId, args.string("component")) : null;
+                    return api.addComment(projectId, new NewComment(component,
+                            args.has("parentId") ? args.uuid("parentId") : null, args.string("body")));
+                });
+        add(tools, "comment.update", "Edit or resolve comment",
+                "Change a comment's text (author only) and/or resolve or reopen its thread (author or editor; "
+                        + "first comment of the thread).",
+                Kind.WRITE, List.of(req("projectId", UUID_SCHEMA), req("commentId", UUID_SCHEMA), opt("body", COMMENT),
+                        opt("resolved", Map.of("type", "boolean"))),
+                args -> api.updateComment(args.uuid("projectId"), args.uuid("commentId"), new CommentUpdate(
+                        args.has("body") ? args.string("body") : null,
+                        args.has("resolved") ? args.bool("resolved") : null)));
         if (!policy.allowDestructive()) {
             return List.copyOf(tools);
         }
@@ -536,12 +580,43 @@ public final class WorkbenchTools {
                             imported.traces(), imported.vias(), imported.zones(), imported.texts(),
                             imported.warnings());
                 });
+        add(tools, "comment.delete", "Delete comment",
+                "Delete a comment, and all replies when it starts a thread (author or project owner).",
+                Kind.DESTRUCTIVE, List.of(req("projectId", UUID_SCHEMA), req("commentId", UUID_SCHEMA)), args -> {
+                    api.deleteComment(args.uuid("projectId"), args.uuid("commentId"));
+                    return Map.of("deleted", args.uuid("commentId"));
+                });
+        // Changing who can see a project is as sensitive as deleting it, so it shares the destructive gate.
+        add(tools, "project.share", "Share project",
+                "Give a user (principal ID from user.search) a role on a project, or change their role: VIEWER "
+                        + "reads and simulates, EDITOR also edits, OWNER also shares and deletes. Owners only; "
+                        + "OAuth2 mode only.",
+                Kind.DESTRUCTIVE, List.of(req("projectId", UUID_SCHEMA), req("principalId", TEXT),
+                        req("role", Map.of("type", "string", "enum", List.of("OWNER", "EDITOR", "VIEWER")))),
+                args -> api.grantMember(args.uuid("projectId"),
+                        new MemberGrant(args.string("principalId"), args.string("role"))));
+        add(tools, "project.unshare", "Remove project member",
+                "Remove a user's access to a project (owners), or leave it by passing your own principal ID. The "
+                        + "last owner cannot be removed.",
+                Kind.DESTRUCTIVE, List.of(req("projectId", UUID_SCHEMA), req("principalId", TEXT)),
+                args -> api.revokeMember(args.uuid("projectId"), args.string("principalId")));
         add(tools, "project.delete", "Delete project", "Permanently delete a project at the expected revision.",
                 Kind.DESTRUCTIVE, List.of(req("projectId", UUID_SCHEMA), req("expectedRevision", REVISION)), args -> {
                     api.delete(args.uuid("projectId"), args.longValue("expectedRevision"));
                     return Map.of("deleted", args.uuid("projectId"));
                 });
         return List.copyOf(tools);
+    }
+
+    /** A component UUID, or the component with that reference (case-insensitive). */
+    private UUID componentId(UUID projectId, String selector) {
+        try {
+            return UUID.fromString(selector.strip());
+        } catch (IllegalArgumentException notAUuid) {
+            return api.project(projectId).components().stream()
+                    .filter(c -> c.reference().equalsIgnoreCase(selector.strip())).map(ComponentView::id).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("No component with reference " + selector));
+        }
     }
 
     private ChangeResult single(Args args, Operation operation) {

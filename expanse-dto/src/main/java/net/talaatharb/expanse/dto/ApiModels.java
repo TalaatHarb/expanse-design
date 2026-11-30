@@ -5,8 +5,10 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -179,6 +181,59 @@ public final class ApiModels {
     }
 
     public record ValidationReport(UUID projectId, long revision, List<Diagnostic> diagnostics) {
+    }
+
+    /**
+     * The authenticated caller: {@code id} is the stable principal ID (OIDC subject in OAuth2 mode,
+     * {@code token:owner}/{@code token:reader} in token mode); {@code authentication} is {@code token} or
+     * {@code oauth2}; {@code issuer} is set in OAuth2 mode only. {@code projectSharing} is true when projects are
+     * private to their members (OAuth2 mode); {@code admin} callers see and manage every project.
+     */
+    public record CallerView(String id, String name, String email, String authentication, String issuer,
+                             boolean canWrite, boolean admin, boolean projectSharing) {
+    }
+
+    /** A user known to the server (signed in at least once), as offered when sharing a project. */
+    public record UserView(String id, String name, String email) {
+    }
+
+    /** One project membership; {@code role} is OWNER, EDITOR or VIEWER. */
+    public record ProjectMemberView(String principalId, String name, String email, String role, String grantedBy,
+                                    Instant grantedAt) {
+    }
+
+    /** Adds a user to a project or changes their role. */
+    public record MemberGrant(@NotBlank @Size(max = 255) String principalId,
+                              @NotBlank @Pattern(regexp = "(?i)OWNER|EDITOR|VIEWER") String role) {
+    }
+
+    /** Who stored a revision, when, and what it changed. */
+    public record RevisionView(long revision, String authorId, String authorName, String summary, Instant at) {
+    }
+
+    /**
+     * A review comment. Root comments are pinned to {@code componentId} (null: the whole project); replies carry the
+     * root's ID in {@code parentId} and no component. {@code resolved} applies to the root's thread.
+     */
+    public record CommentView(UUID id, UUID projectId, UUID parentId, UUID componentId, String authorId,
+                              String authorName, String body, Instant createdAt, Instant editedAt, boolean resolved,
+                              String resolvedBy) {
+    }
+
+    /** A new comment: pinned to a component, to the project (both IDs null) or a reply ({@code parentId}). */
+    public record NewComment(UUID componentId, UUID parentId, @NotBlank @Size(max = 4000) String body) {
+    }
+
+    /** Edits a comment's text (author only) and/or resolves or reopens its thread; null leaves a field unchanged. */
+    public record CommentUpdate(@Size(min = 1, max = 4000) String body, Boolean resolved) {
+    }
+
+    /** A principal with the project open in at least one client. */
+    public record PresentUser(String principalId, String name, int clients, Instant since) {
+    }
+
+    /** Who has a project open (heartbeats within the presence timeout) and its latest revision. */
+    public record PresenceView(UUID projectId, long revision, List<PresentUser> users) {
     }
 
     public record Capability(String id, boolean available, String reason) {

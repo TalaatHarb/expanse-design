@@ -4,7 +4,10 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -63,12 +66,25 @@ public final class WorkbenchApplication extends Application implements Workbench
     private final HealthMonitor health = new HealthMonitor();
     private final Circle healthDot = new Circle(5, Color.GRAY);
     private final Label healthLabel = new Label("server", healthDot);
+    private String identity;
+    /** The signed-in caller, or {@code null} when unknown (offline or an older server). */
+    private net.talaatharb.expanse.dto.ApiModels.CallerView caller;
     private ProjectSession session;
     private Stage stage;
     private BorderPane root;
     private final TabPane tabs = new TabPane();
     private final Label status = new Label("Ready");
     private final Label projectLabel = new Label();
+    private final Label presenceLabel = new Label();
+    private Collaboration collaboration;
+    /** Comments, presence and activity: always in remote mode, in local mode when enabled in Settings. */
+    private boolean collaborationEnabled;
+    private UUID collaborationProject;
+    private List<net.talaatharb.expanse.dto.ApiModels.CommentView> comments = List.of();
+    private CommentsDialog commentsDialog;
+    /** Latest revision the server reported for the open project (presence heartbeat), or -1. */
+    private long serverRevision = -1;
+    private long notifiedRevision = -1;
     private final ProgressIndicator busy = new ProgressIndicator();
     private SchematicPane schematic;
     private SimulationPane simulation;
@@ -162,8 +178,14 @@ public final class WorkbenchApplication extends Application implements Workbench
         healthLabel.setTooltip(new Tooltip("Checking the server..."));
         healthLabel.setOnMouseClicked(e -> openSettings());
         healthLabel.setCursor(javafx.scene.Cursor.HAND);
-        var statusBar = new HBox(8, busy, status, spacer, projectLabel, new Separator(javafx.geometry.Orientation.VERTICAL),
-                healthLabel);
+        presenceLabel.setId("presence-label");
+        presenceLabel.setGraphic(Icons.icon("mdi2a-account-multiple"));
+        presenceLabel.setTooltip(new Tooltip());
+        presenceLabel.setVisible(false);
+        presenceLabel.setManaged(false);
+        collaboration = new Collaboration(this::collaborationUpdate);
+        var statusBar = new HBox(8, busy, status, spacer, presenceLabel, projectLabel,
+                new Separator(javafx.geometry.Orientation.VERTICAL), healthLabel);
         statusBar.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         statusBar.setPadding(new Insets(3, 8, 3, 8));
         statusBar.getStyleClass().add("status-bar");
@@ -224,11 +246,39 @@ public final class WorkbenchApplication extends Application implements Workbench
 
     /** Runs once a server connection is established: loads the parts library into the palette. */
     private void connected() {
+        identity = null;
+        caller = null;
+        if (commentsDialog != null) {
+            commentsDialog.close();
+            commentsDialog = null;
+        }
+        collaborationEnabled = context != null && DesktopSettings.effective(context.getEnvironment()).collaboration();
+        collaborationProject = null;
+        trackCollaboration();
         run(() -> api.search(""), definitions -> {
             schematic.setLibrary(definitions);
             status("Library: " + definitions.size() + " parts");
         });
         health.refresh(this::serverUrl, h -> Platform.runLater(() -> showHealth(h)));
+        var client = api;
+        Thread.ofVirtual().start(() -> {
+            String who;
+            net.talaatharb.expanse.dto.ApiModels.CallerView me;
+            try {
+                me = client.me();
+                who = "Signed in as " + me.name() + (me.name().equals(me.id()) ? "" : " (" + me.id() + ")") + " via "
+                        + me.authentication() + (me.canWrite() ? "" : ", read-only");
+            } catch (RuntimeException olderServerOrOffline) {
+                who = null;
+                me = null;
+            }
+            String identity = who;
+            var signedIn = me;
+            Platform.runLater(() -> {
+                this.identity = identity;
+                this.caller = signedIn;
+            });
+        });
     }
 
     private void showHealth(HealthMonitor.Health result) {
@@ -240,7 +290,7 @@ public final class WorkbenchApplication extends Application implements Workbench
             case UNREACHABLE -> Color.web("#d03a2f");
         });
         healthLabel.setText(mode + " server");
-        healthLabel.getTooltip().setText(serverUrl() + "\nHealth: " + result.detail() + " (checked "
+        healthLabel.getTooltip().setText(serverUrl() + (identity == null ? "" : "\n" + identity) + "\nHealth: " + result.detail() + " (checked "
                 + java.time.LocalTime.now().withNano(0) + ", every " + HealthMonitor.INTERVAL.toSeconds()
                 + " s)\nClick to change the server settings.");
     }
@@ -281,7 +331,10 @@ public final class WorkbenchApplication extends Application implements Workbench
             return;
         }
         if (!choice.get().reconnect() && context != null) {
-            status("Settings saved to " + file + "; they apply at the next start or reconnect");
+            String mode = property(DesktopSettings.MODE);
+            collaborationEnabled = "remote".equals(mode) || choice.get().values().localCollaboration();
+            trackCollaboration();
+            status("Settings saved to " + file + "; connection changes apply at the next start or reconnect");
             return;
         }
         if (context != null && !confirmDiscard("reconnecting")) {
@@ -293,6 +346,7 @@ public final class WorkbenchApplication extends Application implements Workbench
     /** Swaps the server connection; on failure restores the previous settings file and connection. */
     private void reconnect(Path file, byte[] previousSettings) {
         Path reopen = currentFile;
+        collaboration.track(null, null);
         boolean wasConnected = context != null;
         run(() -> {
             if (wasConnected) {
@@ -440,7 +494,25 @@ public final class WorkbenchApplication extends Application implements Workbench
             tabs.getSelectionModel().select(0);
             schematic.openPartEditor(null);
         });
-        var design = new Menu("_Design", null, rename, validate, simulate, runLive, sync, new SeparatorMenuItem(), parts);
+        var share = item("Share project...", null, this::shareProject);
+        share.setId("menu-share");
+        var commentsItem = item("Comments...", "Shortcut+Shift+M", () -> openComments(selected));
+        commentsItem.setId("menu-comments");
+        commentsItem.setGraphic(Icons.icon("mdi2c-comment-text-outline"));
+        var activity = item("Project activity...", null, () -> {
+            if (current != null && collaborationEnabled) {
+                ActivityDialog.open(stage, this);
+            }
+        });
+        activity.setId("menu-activity");
+        activity.setGraphic(Icons.icon("mdi2h-history"));
+        var design = new Menu("_Design", null, rename, validate, simulate, runLive, sync, new SeparatorMenuItem(), parts,
+                new SeparatorMenuItem(), commentsItem, activity, share);
+        design.setOnShowing(e -> {
+            share.setDisable(current == null || caller == null || !caller.projectSharing());
+            commentsItem.setDisable(current == null || !collaborationEnabled);
+            activity.setDisable(current == null || !collaborationEnabled);
+        });
 
         var about = item("About and MCP setup", null, this::about);
         return new MenuBar(file, edit, design, new Menu("_Help", null, about));
@@ -763,14 +835,103 @@ public final class WorkbenchApplication extends Application implements Workbench
         simulation.show(current);
         pcb.show(current);
         assembly.show(current);
+        trackCollaboration();
         updateTitle();
+    }
+
+    // ---- Collaboration: presence, comments, activity ----
+
+    /** Follows the open project with heartbeats and comment polls, or switches everything off. */
+    private void trackCollaboration() {
+        if (collaboration == null) {
+            return;
+        }
+        UUID project = collaborationEnabled && current != null ? current.id() : null;
+        collaboration.track(project == null ? null : api, project);
+        if (Objects.equals(project, collaborationProject)) {
+            return;
+        }
+        collaborationProject = project;
+        comments = List.of();
+        serverRevision = -1;
+        presenceLabel.setVisible(false);
+        presenceLabel.setManaged(false);
+        schematic.setComments(Map.of(), project == null ? null : this::openComments);
+        if (commentsDialog != null) {
+            if (project == null) {
+                commentsDialog.close();
+            } else {
+                commentsDialog.show(comments);
+            }
+        }
+    }
+
+    private void collaborationUpdate(Collaboration.Update update) {
+        if (current == null || !update.projectId().equals(collaborationProject)) {
+            return;
+        }
+        if (update.comments() != null) {
+            comments = update.comments();
+            var counts = new HashMap<UUID, Integer>();
+            for (var c : comments) {
+                if (c.parentId() == null && c.componentId() != null && !c.resolved()) {
+                    counts.merge(c.componentId(), 1, Integer::sum);
+                }
+            }
+            schematic.setComments(counts, this::openComments);
+            if (commentsDialog != null && commentsDialog.isShowing()) {
+                commentsDialog.show(comments);
+            }
+        }
+        if (update.presence() != null) {
+            showPresence(update.presence());
+            serverRevision = update.presence().revision();
+            if (serverRevision > current.revision() && serverRevision != notifiedRevision) {
+                notifiedRevision = serverRevision;
+                status("\"" + current.name() + "\" changed on the server (revision " + serverRevision
+                        + "); press F5 to reload");
+            }
+            updateTitle();
+        }
+    }
+
+    private void showPresence(net.talaatharb.expanse.dto.ApiModels.PresenceView presence) {
+        String self = caller == null ? null : caller.id();
+        var others = presence.users().stream().filter(u -> !u.principalId().equals(self)).toList();
+        presenceLabel.setText(others.isEmpty() ? "only you" : others.getFirst().name()
+                + (others.size() > 1 ? " +" + (others.size() - 1) : ""));
+        var lines = new StringBuilder("Has this project open:");
+        for (var user : presence.users()) {
+            lines.append("\n").append(user.name()).append(user.principalId().equals(self) ? " (you)" : "")
+                    .append(user.clients() > 1 ? " — " + user.clients() + " windows/agents" : "")
+                    .append(", since ").append(CommentsDialog.time(user.since()));
+        }
+        lines.append("\nUpdated every ").append(Collaboration.INTERVAL.toSeconds()).append(" s");
+        presenceLabel.getTooltip().setText(lines.toString());
+        presenceLabel.setVisible(true);
+        presenceLabel.setManaged(true);
+    }
+
+    /** Opens the comments window, focused on a component's threads ({@code null}: all threads). */
+    private void openComments(UUID componentId) {
+        if (current == null || !collaborationEnabled) {
+            return;
+        }
+        if (commentsDialog == null) {
+            commentsDialog = new CommentsDialog(stage, this, caller == null ? null : caller.id(),
+                    collaboration::refresh);
+        }
+        commentsDialog.show(comments);
+        commentsDialog.open(componentId);
+        collaboration.refresh();
     }
 
     private void updateTitle() {
         String name = current == null ? "No project" : current.name();
         stage.setTitle((dirty ? "*" : "") + name + " - Expanse Design");
-        projectLabel.setText(current == null ? "" : "revision " + current.revision() + " \u2022 "
-                + (currentFile == null ? "not saved to a file" : currentFile.toString()));
+        projectLabel.setText(current == null ? "" : "revision " + current.revision()
+                + (serverRevision > current.revision() ? " (server has " + serverRevision + ", F5 to reload)" : "")
+                + " \u2022 " + (currentFile == null ? "not saved to a file" : currentFile.toString()));
     }
 
     /** Returns true when it is fine to drop the current project's unsaved file state. */
@@ -1182,6 +1343,13 @@ public final class WorkbenchApplication extends Application implements Workbench
                 : current.name().replaceAll("[^A-Za-z0-9._ -]", "_");
     }
 
+    private void shareProject() {
+        if (current == null || caller == null || !caller.projectSharing()) {
+            return;
+        }
+        ShareDialog.open(stage, this, caller);
+    }
+
     private void renameProject() {
         if (current == null) {
             return;
@@ -1209,6 +1377,9 @@ public final class WorkbenchApplication extends Application implements Workbench
                            EXPANSE_API_TOKEN=<owner token to edit, reader token for read-only>
 
                 Without EXPANSE_API_TOKEN the desktop generates a local token in %s.
+                For a server in OAuth2 mode, give the bridge a service account instead of a token:
+                EXPANSE_AUTH_MODE=client-credentials, EXPANSE_AUTH_ISSUER_URI, EXPANSE_AUTH_CLIENT_ID and
+                EXPANSE_AUTH_CLIENT_SECRET.
 
                 Options: --expanse.mcp.allow-mutations=true|false, --expanse.mcp.allow-destructive=true|false.
                 Agents and this window edit the same project; if both edit at once, the later edit is rejected
@@ -1277,6 +1448,9 @@ public final class WorkbenchApplication extends Application implements Workbench
     public void stop() {
         if (schematic != null) {
             schematic.closeLive();
+        }
+        if (collaboration != null) {
+            collaboration.close();
         }
         worker.shutdownNow();
         health.close();

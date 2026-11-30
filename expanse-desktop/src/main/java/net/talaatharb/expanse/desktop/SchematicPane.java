@@ -107,6 +107,10 @@ final class SchematicPane {
     static final double EXPORT_PX_PER_MM = 16;
     private double scale = 7;
     private boolean exporting;
+    /** Unresolved comment threads per component; badges and comment actions only show with an opener. */
+    private Map<UUID, Integer> commentCounts = Map.of();
+    private java.util.function.Consumer<UUID> commentOpener;
+    private final Map<UUID, double[]> commentBadges = new HashMap<>();
     private double offsetX = 80;
     private double offsetY = 80;
     private Tool tool = Tool.SELECT;
@@ -844,6 +848,12 @@ final class SchematicPane {
         if (live.active() && e.getButton() == MouseButton.PRIMARY && !spaceDown && liveClick(e)) {
             return;
         }
+        UUID badge = e.getButton() == MouseButton.PRIMARY && commentOpener != null ? commentBadgeAt(e.getX(), e.getY())
+                : null;
+        if (badge != null) {
+            commentOpener.accept(badge);
+            return;
+        }
         PinHit pin = pinAt(e.getX(), e.getY());
         LabelBox label = pin == null ? labelAt(e.getX(), e.getY()) : null;
         ComponentView component = componentAt(e.getX(), e.getY());
@@ -1152,6 +1162,11 @@ final class SchematicPane {
             var duplicateItem = new MenuItem("Duplicate");
             duplicateItem.setOnAction(a -> duplicate());
             menu.getItems().addAll(rotate, delete, copyItem, duplicateItem);
+            if (commentOpener != null) {
+                var commentItem = new MenuItem("Comment on " + component.reference() + "...");
+                commentItem.setOnAction(a -> commentOpener.accept(component.id()));
+                menu.getItems().add(commentItem);
+            }
             if (component.definitionId().startsWith("project.")) {
                 var edit = new MenuItem("Edit part " + component.definitionId() + "...");
                 edit.setOnAction(a -> openPartEditor(component.definitionId()));
@@ -1668,6 +1683,59 @@ final class SchematicPane {
         }
     }
 
+    /**
+     * Shows comment badges ({@code counts}: unresolved threads per component) that open {@code opener} when clicked,
+     * and a "Comment on" action in the component menu; a {@code null} opener turns both off.
+     */
+    void setComments(Map<UUID, Integer> counts, java.util.function.Consumer<UUID> opener) {
+        commentCounts = Map.copyOf(counts);
+        commentOpener = opener;
+        redraw();
+    }
+
+    int commentBadgeCount() {
+        return commentBadges.size();
+    }
+
+    private void drawCommentBadges(GraphicsContext g, List<ComponentView> components) {
+        commentBadges.clear();
+        if (commentOpener == null || commentCounts.isEmpty()) {
+            return;
+        }
+        g.setFont(Font.font("System", javafx.scene.text.FontWeight.BOLD, Math.max(9, Math.min(12, scale * 1.2))));
+        g.setTextAlign(javafx.scene.text.TextAlignment.CENTER);
+        g.setTextBaseline(javafx.geometry.VPos.CENTER);
+        for (ComponentView c : components) {
+            int count = commentCounts.getOrDefault(c.id(), 0);
+            if (count <= 0) {
+                continue;
+            }
+            double h = Math.max(14, scale * 1.8);
+            double w = h * (count > 9 ? 1.6 : 1.25);
+            double x = sx(c.xMm()) - scale * 3 - w;
+            double y = sy(c.yMm()) - scale * 3 - h;
+            g.setFill(Color.web("#f9a825"));
+            g.fillRoundRect(x, y, w, h, 6, 6);
+            g.fillPolygon(new double[] {x + w * 0.55, x + w * 0.85, x + w * 0.85},
+                    new double[] {y + h - 1, y + h - 1, y + h + h * 0.35}, 3);
+            g.setFill(Color.web("#3e2723"));
+            g.fillText(count > 99 ? "99+" : Integer.toString(count), x + w / 2, y + h / 2);
+            commentBadges.put(c.id(), new double[] {x, y, w, h * 1.35});
+        }
+        g.setTextAlign(javafx.scene.text.TextAlignment.LEFT);
+        g.setTextBaseline(javafx.geometry.VPos.BASELINE);
+    }
+
+    private UUID commentBadgeAt(double x, double y) {
+        for (var entry : commentBadges.entrySet()) {
+            double[] b = entry.getValue();
+            if (x >= b[0] && x <= b[0] + b[2] && y >= b[1] && y <= b[1] + b[3]) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
     private void render(Canvas surface) {
         GraphicsContext g = surface.getGraphicsContext2D();
         double width = surface.getWidth();
@@ -1748,6 +1816,7 @@ final class SchematicPane {
         if (exporting) {
             return;
         }
+        drawCommentBadges(g, components);
         if (rubberBand && dragMoved) {
             double x = Math.min(pressX, mouseX);
             double y = Math.min(pressY, mouseY);

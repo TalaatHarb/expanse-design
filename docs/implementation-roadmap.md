@@ -247,13 +247,65 @@ without changing that user-authored plan.
   (line/rect/circle/text, pin placement, box from pins) saved with the part in
   schema 0.6 and used by the schematic; pad drag/add/delete on the footprint.
 
+## R0o: implemented authentication modes (token default, opt-in OAuth2)
+
+- [x] Server `EXPANSE_SECURITY_MODE`: `token` (default, unchanged static owner
+  and reader tokens) or `oauth2` (JWT resource server: issuer, audience,
+  expiry and principal-claim validation; optional write role from
+  `realm_access.roles`; static tokens rejected). Shared access rules, JSON
+  401/403 errors and audit logging with the principal ID in both modes.
+- [x] Transport-neutral principal: `Caller`/`CurrentCaller` in the application
+  layer, `GET /api/v1/me` (`CallerView`), MCP `design.whoami` (53 tools),
+  desktop status tooltip. IDs are the OIDC `sub` or `token:owner|reader`.
+- [x] Connector credentials (`EXPANSE_AUTH_MODE`): static token, OAuth2 client
+  credentials (MCP/service accounts) and interactive OIDC login (Authorization
+  Code + PKCE S256, loopback redirect, state check, in-memory token cache and
+  refresh).
+- [x] Desktop settings: sign-in (API token / OpenID Connect), issuer, client ID;
+  the local server and local mode always use the generated token.
+- [x] Development Keycloak (`infrastructure/docker-compose.yml`, realm
+  `expanse`: desktop and MCP clients, audience mapper, editor role, demo users).
+- [ ] Sign-out UI and token revocation.
+
+## R0p: implemented per-project authorization (OAuth2 mode only)
+
+- [x] `project_members` link table (OWNER/EDITOR/VIEWER) and `app_users`
+  directory (Flyway V3); creators become owners; last-owner protection.
+- [x] `ProjectAccess` guards in `ProjectService` and `LiveSimulationService`:
+  404 for non-members, 403 for insufficient roles, scoped project lists;
+  unrestricted in token mode.
+- [x] Optional `EXPANSE_OAUTH2_ADMIN_ROLE` that sees and manages all projects.
+- [x] Members/users REST endpoints, Feign, MCP `project.list_members`,
+  `user.search`, `project.share`, `project.unshare` (57 tools), desktop
+  *Design > Share project...* dialog.
+- [ ] Group/team sharing and audit history of membership changes.
+
+## R0q: implemented collaboration basics
+
+- [x] Revision attribution: `project_activity` (Flyway V4) records the author
+  and a change summary of every stored revision in the same transaction;
+  `GET /projects/{id}/revisions`, MCP `project.list_revisions`, desktop
+  *Design > Project activity...*.
+- [x] Review comments pinned to a component or the whole project, one level of
+  replies, edit (author), resolve/reopen (author or editor), delete (author or
+  owner); viewers may comment. REST `/projects/{id}/comments`, MCP
+  `comment.list`, `comment.add`, `comment.update`, `comment.delete` (63 tools),
+  desktop *Design > Comments...*, component context menu and schematic badges.
+- [x] Presence: in-memory client heartbeats (30 s timeout) grouped by user;
+  the heartbeat also returns the server revision so the desktop hints "server
+  has N, F5 to reload". Status-bar indicator with a tooltip of who is present.
+- [x] Desktop polls every 10 s; always on in remote mode, opt-in in local mode
+  (*File > Settings > Collaboration*, `expanse.collaboration.local=true`).
+- [ ] Change feed with automatic refresh (instead of the F5 hint), mentions and
+  notifications, presence per sheet/tab and MCP agent presence.
+
 ## Current state
 
-All R0a and R0c-R0n slices are implemented and covered by the `verify` build:
-44 library parts, schema 0.6, 35 change-set operation types, 52 MCP tools,
+All R0a and R0c-R0q slices are implemented and covered by the `verify` build:
+44 library parts, schema 0.6, 35 change-set operation types, 63 MCP tools,
 op/transient/logic and live simulation, a two-layer PCB with autorouting,
 zones, silkscreen and fabrication/exchange/artwork exports, a 3D view with
-model and render export, and nine TestFX GUI journeys against the real local
+model and render export, and ten TestFX GUI journeys against the real local
 server. The remaining R0 work is the release gate below.
 
 ## R0b: complete the foundation release gate
@@ -269,8 +321,9 @@ server. The remaining R0 work is the release gate below.
 4. Add asset manifests, general extension JSON, and
    explicit compatibility reports for imports (KiCad and SPICE imports already
    report unsupported content as warnings).
-5. Persist change events and add per-user identities and richer audit records
-   (preview-bound approvals and undo/redo of any edit exist).
+5. Persist change events with the caller's principal ID, add per-project
+   authorization and richer audit records (OAuth2 per-user authentication,
+   preview-bound approvals and undo/redo of any edit exist).
 6. Add shared library authoring beyond project parts and explicit library
    migration previews.
 7. Introduce server-side component/net pagination and caching keyed to revision
@@ -302,6 +355,7 @@ verified on both first-class platforms.
 | MCP-003 | Shared change engine, stale-revision rejection, reader token cannot apply, undo/redo of any edit, preview-bound approval tokens | Persisted change events |
 | XPL-001 | CI configuration for Windows/Linux and Java 21/25 | CI results must be observed after push |
 | SEC-001 | Strict schema/size/identity checks, read-only token tests, SPICE and KiCad importers that reject or report unsupported content | Fuzzing of importers; general asset import |
+| SEC-002 | Token-mode contract (`/me`, reader 403); OAuth2 mode end to end with a test identity provider: client-credentials connector, wrong audience/issuer, expired, unsigned-by-issuer and subject-less tokens rejected, role-less users read-only; PKCE login, state check and refresh against a fake provider; desktop sign-in validation | Live Keycloak interoperability run; per-project authorization |
 
 The PostgreSQL test is skipped unless `expanse.postgres.tests=true`; enabling it
 requires Docker and tests the same Flyway migration and compare-and-swap adapter.

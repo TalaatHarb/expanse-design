@@ -4,7 +4,10 @@ import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import net.talaatharb.expanse.api.WorkbenchApi;
+import net.talaatharb.expanse.application.CommentService;
 import net.talaatharb.expanse.application.LiveSimulationService;
+import net.talaatharb.expanse.application.PresenceService;
+import net.talaatharb.expanse.application.ProjectAccess;
 import net.talaatharb.expanse.application.ProjectService;
 import net.talaatharb.expanse.dto.ApiModels.*;
 import org.springframework.http.HttpStatus;
@@ -16,10 +19,20 @@ import org.springframework.web.bind.annotation.RestController;
 public final class WorkbenchController implements WorkbenchApi {
     private final ProjectService service;
     private final LiveSimulationService live;
+    private final ProjectAccess access;
+    private final CommentService comments;
+    private final PresenceService presence;
 
     @Override
     public List<Capability> capabilities() {
         return service.capabilities();
+    }
+
+    @Override
+    public CallerView me() {
+        var current = access.current();
+        return new CallerView(current.id(), current.name(), current.email(), current.authentication(),
+                current.issuer(), current.canWrite(), current.isAdmin(), access.enabled());
     }
 
     @Override
@@ -161,6 +174,73 @@ public final class WorkbenchController implements WorkbenchApi {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(UUID id, long expectedRevision) {
         service.delete(id, expectedRevision);
+    }
+
+    @Override
+    public List<ProjectMemberView> members(UUID id) {
+        return view(access.members(id));
+    }
+
+    @Override
+    public List<ProjectMemberView> grantMember(UUID id, MemberGrant request) {
+        return view(access.grant(id, request.principalId(), ProjectAccess.Role.parse(request.role())));
+    }
+
+    @Override
+    public List<ProjectMemberView> revokeMember(UUID id, String principalId) {
+        return view(access.revoke(id, principalId));
+    }
+
+    @Override
+    public List<UserView> users(String query) {
+        return access.users(query).stream().map(u -> new UserView(u.id(), u.name(), u.email())).toList();
+    }
+
+    @Override
+    public List<RevisionView> revisions(UUID id, int limit) {
+        return service.revisions(id, limit);
+    }
+
+    @Override
+    public List<CommentView> comments(UUID id) {
+        return comments.list(id);
+    }
+
+    @Override
+    public CommentView addComment(UUID id, NewComment request) {
+        return comments.add(id, request);
+    }
+
+    @Override
+    public CommentView updateComment(UUID id, UUID commentId, CommentUpdate request) {
+        return comments.update(id, commentId, request);
+    }
+
+    @Override
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteComment(UUID id, UUID commentId) {
+        comments.delete(id, commentId);
+    }
+
+    @Override
+    public PresenceView presence(UUID id) {
+        return presence.get(id);
+    }
+
+    @Override
+    public PresenceView heartbeat(UUID id, String clientId) {
+        return presence.heartbeat(id, clientId);
+    }
+
+    @Override
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void leave(UUID id, String clientId) {
+        presence.leave(id, clientId);
+    }
+
+    private static List<ProjectMemberView> view(List<ProjectAccess.Member> members) {
+        return members.stream().map(m -> new ProjectMemberView(m.user().id(), m.user().name(), m.user().email(),
+                m.role().name(), m.grantedBy(), m.grantedAt())).toList();
     }
 
     @Override

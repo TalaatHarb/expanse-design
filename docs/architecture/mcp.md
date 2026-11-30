@@ -28,10 +28,10 @@ extends the preview-then-apply step to every `project.apply_changes` call.
 
 | Kind | Tools |
 | --- | --- |
-| Read (23) | design.get_capabilities, project.list, project.list_samples, project.get_summary, project.get_snapshot, schematic.list_components, schematic.get_component, schematic.list_nets, schematic.get_net, library.search_components, parts.list, design.get_violations, simulation.run, pcb.get_board, pcb.get_analysis, assembly.get_scene, assembly.check, project.get_history, project.preview_changes, pcb.export_fabrication, pcb.export_artwork, pcb.export_file, simulation.export_spice |
+| Read (29) | design.get_capabilities, design.whoami, project.list_members, user.search, project.list, project.list_samples, project.get_summary, project.get_snapshot, schematic.list_components, schematic.get_component, schematic.list_nets, schematic.get_net, library.search_components, parts.list, design.get_violations, simulation.run, pcb.get_board, pcb.get_analysis, assembly.get_scene, assembly.check, project.get_history, project.preview_changes, pcb.export_fabrication, pcb.export_artwork, pcb.export_file, simulation.export_spice, project.list_revisions, comment.list, project.get_presence |
 | Live session (5) | simulation.live_start, simulation.live_state (read-only), simulation.live_input, simulation.live_control, simulation.live_stop |
-| Edit (21) | project.create, project.create_from_sample, project.apply_changes, schematic.place_component, schematic.move_component, schematic.connect_pins, schematic.set_properties, schematic.draw_wire, schematic.place_net_label, parts.define, pcb.sync_board, pcb.place_footprint, pcb.route, pcb.add_via, pcb.add_zone, pcb.autoroute, pcb.set_trace_layer, pcb.add_text, project.import_spice, project.undo, project.redo |
-| Destructive (3) | schematic.delete_component, project.delete, pcb.import_kicad |
+| Edit (23) | project.create, project.create_from_sample, project.apply_changes, schematic.place_component, schematic.move_component, schematic.connect_pins, schematic.set_properties, schematic.draw_wire, schematic.place_net_label, parts.define, pcb.sync_board, pcb.place_footprint, pcb.route, pcb.add_via, pcb.add_zone, pcb.autoroute, pcb.set_trace_layer, pcb.add_text, project.import_spice, project.undo, project.redo, comment.add, comment.update |
+| Destructive (6) | schematic.delete_component, project.delete, pcb.import_kicad, comment.delete, project.share, project.unshare |
 
 Tool input schemas are generated with the registrations and reject unknown
 arguments. Components, pins and nets accept UUIDs or readable selectors (`R1`,
@@ -92,7 +92,13 @@ created as a new, fully laid-out project.
 ## Credentials and deployment
 
 - The REST server binds to loopback by default and requires an explicitly
-  configured owner token; there is no default password or unauthenticated API.
+  configured owner token (token mode) or an identity provider (OAuth2 mode, see
+  [security.md](security.md)); there is no default password or unauthenticated API.
+- Against an OAuth2-mode server the bridge authenticates as a service account
+  with client credentials (`EXPANSE_AUTH_MODE=client-credentials`,
+  `EXPANSE_AUTH_ISSUER_URI`, `EXPANSE_AUTH_CLIENT_ID`, `EXPANSE_AUTH_CLIENT_SECRET`);
+  access tokens are cached in memory and renewed before they expire.
+  `design.whoami` reports the identity the server sees.
 - In local mode without a configured token, the desktop generates a random
   64-hex owner token once, stores it in `<data dir>/local-api-token` (owner-only
   permissions on POSIX) and passes it to its server child. The headless server
@@ -111,9 +117,10 @@ created as a new, fully laid-out project.
 - Local mode stops only its own server child; it never terminates another
   application by process name. A pre-existing server is not owned by the desktop.
 
-The current tokens identify **owner** and **reader**, not individual users.
-There is no multi-tenant isolation, OAuth, token rotation UI, rate limiting, or
-per-project ACL yet. Do not expose this development server directly to an
+In token mode the tokens identify **owner** and **reader**, not individual users;
+OAuth2 mode identifies individual users and service accounts by their subject.
+There is no multi-tenant isolation, per-project ACL, token rotation UI or rate
+limiting yet. Do not expose this development server directly to an
 untrusted network. A remote deployment needs TLS termination, access controls,
 protected DB backups, appropriate OS permissions on local state, and independent
 deployment review.

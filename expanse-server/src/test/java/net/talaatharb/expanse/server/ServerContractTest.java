@@ -337,6 +337,13 @@ class ServerContractTest {
         assertThat(request("GET", "/api/v1/capabilities", null, null).statusCode()).isEqualTo(401);
         assertThat(request("GET", "/api/v1/capabilities",
                 "contract-reader-012345678901234567890123456789", null).statusCode()).isEqualTo(200);
+        assertThat(client.me()).isEqualTo(new CallerView("token:owner", "owner", null, "token", null, true, false,
+                false));
+        assertThat(request("GET", "/api/v1/me", "contract-reader-012345678901234567890123456789", null).body())
+                .isEqualTo("{\"id\":\"token:reader\",\"name\":\"reader\",\"email\":null,"
+                        + "\"authentication\":\"token\",\"issuer\":null,\"canWrite\":false,\"admin\":false,"
+                        + "\"projectSharing\":false}");
+        assertThat(request("GET", "/api/v1/me", null, null).statusCode()).isEqualTo(401);
         assertThat(request("GET", "/api/v1/projects",
                 "contract-reader-012345678901234567890123456789", null).statusCode()).isEqualTo(400);
         assertThat(request("GET", "/api/v1/unknown",
@@ -356,6 +363,49 @@ class ServerContractTest {
                 "{\"sheetId\":\"" + project.sheets().getFirst().id()
                         + "\",\"definitionId\":\"builtin.resistor\",\"reference\":\"R1\",\"xMm\":0,\"yMm\":0}").statusCode())
                 .isEqualTo(400);
+    }
+
+    @Test
+    void revisionsAreAttributedAndReadersCanCommentAndBePresent() throws Exception {
+        var reader = "contract-reader-012345678901234567890123456789";
+        var project = client.create(new CreateProject("Collaboration"));
+        project = client.place(project.id(), new PlaceComponent(0, project.sheets().getFirst().id(),
+                "builtin.resistor", "R1", 10, 20));
+        var id = project.id();
+        var r1 = project.components().getFirst().id();
+        assertThat(client.revisions(id, 10)).extracting(RevisionView::revision, RevisionView::authorId)
+                .containsExactly(tuple(1L, "token:owner"), tuple(0L, "token:owner"));
+        assertThat(client.revisions(id, 10).getFirst().summary()).contains("R1");
+
+        var root = client.addComment(id, new NewComment(r1, null, "  Is 10k right?  "));
+        assertThat(root.body()).isEqualTo("Is 10k right?");
+        assertThat(root.authorId()).isEqualTo("token:owner");
+        var reply = request("POST", "/api/v1/projects/" + id + "/comments", reader,
+                "{\"componentId\":null,\"parentId\":\"" + root.id() + "\",\"body\":\"Looks fine\"}");
+        assertThat(reply.statusCode()).as(reply.body()).isEqualTo(200);
+        assertThat(reply.body()).contains("\"authorId\":\"token:reader\"");
+        assertThat(request("PUT", "/api/v1/projects/" + id + "/comments/" + root.id(), reader,
+                "{\"body\":null,\"resolved\":true}").statusCode()).as("reader cannot resolve").isEqualTo(403);
+        assertThat(request("DELETE", "/api/v1/projects/" + id + "/comments/" + root.id(), reader, null)
+                .statusCode()).isEqualTo(403);
+        assertThatThrownBy(() -> client.addComment(id, new NewComment(java.util.UUID.randomUUID(), null, "x")))
+                .isInstanceOfSatisfying(ConnectorException.class, e -> assertThat(e.status()).isEqualTo(404));
+        assertThat(client.updateComment(id, root.id(), new CommentUpdate(null, true)).resolved()).isTrue();
+        assertThat(client.comments(id)).hasSize(2);
+        assertThat(client.project(id).revision()).as("comments do not change the design").isEqualTo(1);
+        client.deleteComment(id, root.id());
+        assertThat(client.comments(id)).isEmpty();
+
+        assertThat(request("POST", "/api/v1/projects/" + id + "/presence?clientId=reader-1", reader, null)
+                .statusCode()).isEqualTo(200);
+        var present = client.heartbeat(id, "owner-1");
+        assertThat(present.revision()).isEqualTo(1);
+        assertThat(present.users()).extracting(PresentUser::principalId)
+                .containsExactlyInAnyOrder("token:owner", "token:reader");
+        client.leave(id, "owner-1");
+        assertThat(client.presence(id).users()).extracting(PresentUser::principalId).containsExactly("token:reader");
+        assertThatThrownBy(() -> client.heartbeat(id, "bad id!"))
+                .isInstanceOfSatisfying(ConnectorException.class, e -> assertThat(e.status()).isEqualTo(400));
     }
 
     @Test

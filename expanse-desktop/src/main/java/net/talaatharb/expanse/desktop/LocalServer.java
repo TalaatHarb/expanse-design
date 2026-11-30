@@ -39,13 +39,18 @@ final class LocalServer implements AutoCloseable {
     }
 
     /**
-     * In local mode without a configured token, reuses or creates a random per-user token in the data directory so
-     * the desktop works without setup. Remote mode always requires an explicit token.
+     * In local mode the client always authenticates with the static token (an inherited {@code EXPANSE_AUTH_MODE}
+     * for other tools must not switch it to OIDC). Without a configured token it reuses or creates a random per-user
+     * token in the data directory so the desktop works without setup. Remote mode uses the configured sign-in.
      */
     static void provisionToken(ConfigurableEnvironment environment) {
-        if (!"local".equals(environment.getProperty("expanse.mode", "local"))
-                || !environment.getProperty("expanse.api-token", environment.getProperty("EXPANSE_API_TOKEN", ""))
-                        .isBlank()) {
+        if (!"local".equals(environment.getProperty("expanse.mode", "local"))) {
+            return;
+        }
+        environment.getPropertySources().addFirst(new MapPropertySource("expanse-local-auth",
+                Map.of(DesktopSettings.AUTH_MODE, DesktopSettings.TOKEN_AUTH)));
+        if (!environment.getProperty("expanse.api-token", environment.getProperty("EXPANSE_API_TOKEN", ""))
+                .isBlank()) {
             return;
         }
         Path file = dataDirectory(environment).resolve(TOKEN_FILE);
@@ -158,6 +163,8 @@ final class LocalServer implements AutoCloseable {
         builder.environment().put("EXPANSE_API_TOKEN",
                 environment.getProperty("expanse.api-token", environment.getProperty("EXPANSE_API_TOKEN", "")));
         builder.environment().put("EXPANSE_DATA_DIR", dataDirectory.toString());
+        // The local child always uses the desktop's token, whatever security mode the user's shell selects.
+        builder.environment().put("EXPANSE_SECURITY_MODE", "token");
         process = builder.start();
         long deadline = System.nanoTime() + Duration.ofSeconds(45).toNanos();
         RetryableException lastFailure = null;

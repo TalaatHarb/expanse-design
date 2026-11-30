@@ -61,7 +61,7 @@ class WorkbenchGuiTest extends FxRobot {
         app = (WorkbenchApplication) FxToolkit.setupApplication(WorkbenchApplication.class,
                 "--expanse.server-url=http://127.0.0.1:" + port, "--expanse.data-dir=" + temp.resolve("data"),
                 "--expanse.settings-file=" + temp.resolve("settings.properties"),
-                "--expanse.local-server-jar=" + jar);
+                "--expanse.local-server-jar=" + jar, "--expanse.collaboration.local=true");
         settle();
         WaitForAsyncUtils.waitFor(30, TimeUnit.SECONDS, () -> !palette().getItems().isEmpty());
     }
@@ -486,6 +486,43 @@ class WorkbenchGuiTest extends FxRobot {
         }
         interact(() -> ((javafx.stage.Stage) lookup("#artwork-dialog").query().getScene().getWindow()).close());
         interact(() -> lookup(".tab-pane").queryAs(TabPane.class).getSelectionModel().select(0));
+    }
+
+    @Test
+    void commentsPinToComponentsAndPresenceAndActivityShow() throws Exception {
+        newProject("Review");
+        placePart("Resistor", 20, 20);
+        WaitForAsyncUtils.waitFor(20, TimeUnit.SECONDS, () -> fx(() -> lookup("#presence-label").query().isVisible()));
+        assertThat(lookup("#presence-label").queryAs(Label.class).getText()).isEqualTo("only you");
+
+        menuItem("Comments...");
+        WaitForAsyncUtils.waitFor(10, TimeUnit.SECONDS, () -> lookup("#comments-compose").tryQuery().isPresent());
+        interact(() -> lookup("#comments-scope").queryComboBox().getSelectionModel().select("R1"));
+        clickOn("#comments-compose").write("Is 10k right?");
+        clickOn("#comments-add");
+        settle();
+        WaitForAsyncUtils.waitFor(15, TimeUnit.SECONDS, () -> fx(() -> app.schematicView().commentBadgeCount()) == 1);
+        var threads = lookup("#comments-threads").<javafx.scene.control.TreeView<
+                net.talaatharb.expanse.dto.ApiModels.CommentView>>query();
+        WaitForAsyncUtils.waitFor(10, TimeUnit.SECONDS, () -> fx(() -> threads.getRoot().getChildren().size()) == 1);
+        var comment = fx(() -> threads.getRoot().getChildren().getFirst().getValue());
+        assertThat(comment.body()).isEqualTo("Is 10k right?");
+        assertThat(comment.componentId()).isEqualTo(project().components().getFirst().id());
+        assertThat(comment.authorId()).isEqualTo("token:owner");
+
+        interact(() -> threads.getSelectionModel().select(threads.getRoot().getChildren().getFirst()));
+        clickOn("#comments-resolve");
+        settle();
+        WaitForAsyncUtils.waitFor(15, TimeUnit.SECONDS, () -> fx(() -> app.schematicView().commentBadgeCount()) == 0);
+        interact(() -> ((javafx.stage.Stage) lookup("#comments-threads").query().getScene().getWindow()).close());
+
+        menuItem("Project activity...");
+        WaitForAsyncUtils.waitFor(10, TimeUnit.SECONDS, () -> lookup("#activity-table").tryQuery().isPresent());
+        var activity = lookup("#activity-table").<javafx.scene.control.TableView<
+                net.talaatharb.expanse.dto.ApiModels.RevisionView>>query();
+        WaitForAsyncUtils.waitFor(10, TimeUnit.SECONDS, () -> fx(() -> activity.getItems().size()) == 2);
+        assertThat(fx(() -> activity.getItems().getFirst().summary())).contains("R1");
+        interact(() -> ((javafx.stage.Stage) activity.getScene().getWindow()).close());
     }
 
     private static String fmt(double mm) {

@@ -45,6 +45,7 @@ public final class LiveSimulationService implements AutoCloseable {
     private final LongSupplier clock;
     private final Map<UUID, Session> sessions = new ConcurrentHashMap<>();
     private final ScheduledExecutorService ticker;
+    private final ProjectAccess access;
 
     private static final class Session {
         final UUID id = UUID.randomUUID();
@@ -70,6 +71,13 @@ public final class LiveSimulationService implements AutoCloseable {
 
     /** With {@code tickMillis > 0} a daemon thread runs the loop; otherwise call {@link #tick()} yourself. */
     public LiveSimulationService(ProjectRepository repository, long tickMillis, LongSupplier nanoClock) {
+        this(repository, ProjectAccess.unrestricted(), tickMillis, nanoClock);
+    }
+
+    /** Sessions are visible to every caller who can read their project. */
+    public LiveSimulationService(ProjectRepository repository, ProjectAccess access, long tickMillis,
+                                 LongSupplier nanoClock) {
+        this.access = access;
         this.repository = repository;
         this.clock = nanoClock;
         if (tickMillis > 0) {
@@ -88,7 +96,12 @@ public final class LiveSimulationService implements AutoCloseable {
         this(repository, tickMillis, System::nanoTime);
     }
 
+    public LiveSimulationService(ProjectRepository repository, ProjectAccess access, long tickMillis) {
+        this(repository, access, tickMillis, System::nanoTime);
+    }
+
     public LiveFrame start(UUID projectId, LiveStart request) {
+        access.require(projectId, ProjectAccess.Role.VIEWER);
         Design.Project project = repository.get(projectId);
         double h = request.timeStepS() == null ? DEFAULT_TIME_STEP_S : request.timeStepS();
         double scale = scale(request.timeScale() == null ? DEFAULT_TIME_SCALE : request.timeScale());
@@ -108,7 +121,8 @@ public final class LiveSimulationService implements AutoCloseable {
     }
 
     public List<LiveSessionView> sessions() {
-        return sessions.values().stream().sorted(Comparator.comparing(s -> s.id))
+        return sessions.values().stream().filter(s -> access.canRead(s.projectId))
+                .sorted(Comparator.comparing(s -> s.id))
                 .map(s -> new LiveSessionView(s.id, s.projectId, s.revision, status(s),
                         s.simulation.state(Long.MAX_VALUE, Long.MAX_VALUE).timeS(), s.timeScale)).toList();
     }
@@ -167,6 +181,7 @@ public final class LiveSimulationService implements AutoCloseable {
     }
 
     public void stop(UUID sessionId) {
+        session(sessionId);
         if (sessions.remove(sessionId) == null) {
             throw notFound(sessionId);
         }
@@ -225,7 +240,7 @@ public final class LiveSimulationService implements AutoCloseable {
 
     private Session session(UUID sessionId) {
         Session session = sessions.get(sessionId);
-        if (session == null) {
+        if (session == null || !access.canRead(session.projectId)) {
             throw notFound(sessionId);
         }
         session.lastSeen = clock.getAsLong();

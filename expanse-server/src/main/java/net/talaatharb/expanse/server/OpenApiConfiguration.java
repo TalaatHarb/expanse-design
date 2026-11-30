@@ -14,7 +14,10 @@ import org.springframework.boot.info.BuildProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** Describes the REST API for springdoc; every {@code /api/v1} call needs the owner or read-only bearer token. */
+/**
+ * Describes the REST API for springdoc; every {@code /api/v1} call needs a bearer token: the owner or read-only
+ * static token in token mode, or an OIDC access token in OAuth2 mode.
+ */
 @Configuration(proxyBeanMethods = false)
 public class OpenApiConfiguration {
     static final String BEARER = "bearerToken";
@@ -31,7 +34,8 @@ public class OpenApiConfiguration {
                                 .url("https://www.apache.org/licenses/LICENSE-2.0")))
                 .components(new Components().addSecuritySchemes(BEARER, new SecurityScheme()
                         .type(SecurityScheme.Type.HTTP).scheme("bearer")
-                        .description("EXPANSE_API_TOKEN (read/write) or EXPANSE_READ_TOKEN (read-only)")))
+                        .description("Token mode (default): EXPANSE_API_TOKEN (read/write) or EXPANSE_READ_TOKEN "
+                                + "(read-only). OAuth2 mode: a JWT access token from the configured issuer.")))
                 .addSecurityItem(new SecurityRequirement().addList(BEARER));
     }
 

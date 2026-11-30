@@ -10,6 +10,10 @@ public interface WorkbenchApi {
     @GetMapping("/api/v1/capabilities")
     List<Capability> capabilities();
 
+    /** Who the server authenticated this request as. */
+    @GetMapping("/api/v1/me")
+    CallerView me();
+
     @GetMapping("/api/v1/projects")
     List<Summary> projects(@RequestParam("offset") int offset, @RequestParam("limit") int limit);
 
@@ -112,4 +116,54 @@ public interface WorkbenchApi {
 
     @DeleteMapping("/api/v1/projects/{id}")
     void delete(@PathVariable("id") UUID id, @RequestParam("expectedRevision") long expectedRevision);
+
+    /** Project members (empty in token mode, where projects are not private). */
+    @GetMapping("/api/v1/projects/{id}/members")
+    List<ProjectMemberView> members(@PathVariable("id") UUID id);
+
+    /** Adds a user or changes their role; owners only, OAuth2 mode only. Returns the updated members. */
+    @PutMapping("/api/v1/projects/{id}/members")
+    List<ProjectMemberView> grantMember(@PathVariable("id") UUID id, @Valid @RequestBody MemberGrant request);
+
+    /** Removes a member (owners), or leaves the project (any member, own ID). Returns the remaining members. */
+    @DeleteMapping("/api/v1/projects/{id}/members")
+    List<ProjectMemberView> revokeMember(@PathVariable("id") UUID id,
+                                         @RequestParam("principalId") String principalId);
+
+    /** Searches users who signed in at least once (at least two characters; empty in token mode). */
+    @GetMapping("/api/v1/users")
+    List<UserView> users(@RequestParam("query") String query);
+
+    /** Who stored each revision and what it changed, newest first. */
+    @GetMapping("/api/v1/projects/{id}/revisions")
+    List<RevisionView> revisions(@PathVariable("id") UUID id, @RequestParam("limit") int limit);
+
+    /** Every comment of the project, oldest first; group replies by {@code parentId}. */
+    @GetMapping("/api/v1/projects/{id}/comments")
+    List<CommentView> comments(@PathVariable("id") UUID id);
+
+    /** Adds a comment (viewers may comment). */
+    @PostMapping("/api/v1/projects/{id}/comments")
+    CommentView addComment(@PathVariable("id") UUID id, @Valid @RequestBody NewComment request);
+
+    /** Edits the text (author) and/or resolves or reopens the thread (author or editor). */
+    @PutMapping("/api/v1/projects/{id}/comments/{commentId}")
+    CommentView updateComment(@PathVariable("id") UUID id, @PathVariable("commentId") UUID commentId,
+                              @Valid @RequestBody CommentUpdate request);
+
+    /** Deletes a comment and its replies (author or owner). */
+    @DeleteMapping("/api/v1/projects/{id}/comments/{commentId}")
+    void deleteComment(@PathVariable("id") UUID id, @PathVariable("commentId") UUID commentId);
+
+    /** Who has the project open, without registering the caller. */
+    @GetMapping("/api/v1/projects/{id}/presence")
+    PresenceView presence(@PathVariable("id") UUID id);
+
+    /** Heartbeat of a client that has the project open (every few seconds); returns everyone present. */
+    @PostMapping("/api/v1/projects/{id}/presence")
+    PresenceView heartbeat(@PathVariable("id") UUID id, @RequestParam("clientId") String clientId);
+
+    /** The client closed the project. */
+    @DeleteMapping("/api/v1/projects/{id}/presence")
+    void leave(@PathVariable("id") UUID id, @RequestParam("clientId") String clientId);
 }

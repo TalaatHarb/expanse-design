@@ -126,14 +126,22 @@ logic gates/sources, D/JK/T flip-flops and an SR latch, sample 74HC ICs (00, 04,
   thumbnails in the part palette, a light accent stylesheet and an application icon.
 - **Persistence**: canonical JSON schema 0.6 (0.1-0.5 files migrate on open), H2 file
   or PostgreSQL storage, atomic file save with `.bak`, revision conflict detection.
-- **MCP**: 52 policy-gated tools over stdio, including transactional change sets
-  and live simulation sessions.
+- **MCP**: 63 policy-gated tools over stdio, including transactional change sets,
+  live simulation sessions and review comments.
+- **Collaboration**: every revision records its author and a change summary (*Design > Project
+  activity*), review comments pinned to components or the whole project with replies and resolve
+  (*Design > Comments*, badges on the schematic), and presence (who has the project open) with a
+  "server has a newer revision" hint. Always on for remote servers; opt-in locally in *File > Settings*.
+- **Security**: static owner/reader bearer tokens by default (zero setup locally), or opt-in
+  OIDC/OAuth2 (Keycloak or any OpenID Connect provider) for shared servers: browser sign-in with
+  PKCE in the desktop, client credentials for the MCP bridge, and a stable principal ID per user
+  (`GET /api/v1/me`). See [Security](#security).
 
 All edits from the desktop, REST and MCP go through one transactional change-set
 engine: a batch of operations is previewed or applied as a single revision.
 Not yet implemented: nested hierarchical sheet symbols, AC analysis and SPICE
 transient/AC directives, STEP import and true solid clearance, signed native
-installers.
+installers, per-project authorization and sharing.
 
 ## Downloads
 
@@ -143,7 +151,7 @@ Every `v*` tag publishes a [GitHub release](../../releases) containing:
 | --- | --- |
 | `expanse-design-<version>-windows-portable.zip` | Windows, no Java needed: unzip and run `ExpanseDesign\ExpanseDesign.exe`. |
 | `expanse-desktop-<version>-<linux\|windows\|macos>.jar` | Client with the embedded local server (Java 21+): `java -jar expanse-desktop-<version>-<os>.jar`. JavaFX natives are per OS. |
-| `expanse-server-<version>.jar` | Headless server for shared/remote use; requires `EXPANSE_API_TOKEN`. |
+| `expanse-server-<version>.jar` | Headless server for shared/remote use; requires `EXPANSE_API_TOKEN` (or OAuth2 mode, see [Security](#security)). |
 | `expanse-mcp-<version>.jar` | MCP stdio bridge for AI agents (see [MCP](#mcp)). |
 | `ghcr.io/talaatharb/expanse-server:<version>` | Docker image of the headless server (linux/amd64, linux/arm64). |
 | `expanse-design-<version>-sbom.cdx.json` / `.xml` | CycloneDX SBOM of every runtime dependency. |
@@ -366,16 +374,21 @@ When the desktop generated the token, use the contents of
 binding. Tokens must contain at least 32 URL-safe characters. MCP stdout contains
 only protocol messages; logs go to stderr.
 
-The bridge exposes 23 read-only tools (projects, samples, components, nets, library,
+For a server in OAuth2 mode, replace `EXPANSE_API_TOKEN` with a service account:
+`EXPANSE_AUTH_MODE=client-credentials`, `EXPANSE_AUTH_ISSUER_URI`, `EXPANSE_AUTH_CLIENT_ID` and
+`EXPANSE_AUTH_CLIENT_SECRET` (see [infrastructure/.env.example](infrastructure/.env.example)).
+
+The bridge exposes 29 read-only tools (identity, project members, user search, projects, samples, revision
+attribution, comments, presence, components, nets, library,
 project parts, diagnostics, simulation, PCB board/analysis, 3D scene/checks,
 undo history, change preview, fabrication, board/3D file export, printable artwork and
 SPICE export), 5 live simulation
 tools (`simulation.live_start`, `live_state`, `live_input`, `live_control`,
-`live_stop`; available in every policy because they never modify the design), 21 editing tools
+`live_stop`; available in every policy because they never modify the design), 23 editing tools
 (`project.create`, `project.create_from_sample`, `project.apply_changes`, placement, wiring, drawn wires, net
 labels, part definitions, properties, board sync/placement/routing, vias, zones,
-autorouting, trace layers, silkscreen text, SPICE import, undo/redo) and 3 destructive tools
-(delete component, delete project, KiCad board import). Policy
+autorouting, trace layers, silkscreen text, SPICE import, undo/redo, add/edit/resolve comments) and 6
+destructive tools (delete component, delete project, KiCad board import, delete comment, share/unshare a project). Policy
 switches: `--expanse.mcp.allow-mutations=false` exposes only read and live tools;
 `--expanse.mcp.allow-destructive=true` additionally exposes deletes and lets
 `project.apply_changes` run destructive operations, but only with the `previewToken` from a matching
@@ -383,9 +396,33 @@ switches: `--expanse.mcp.allow-mutations=false` exposes only read and live tools
 `--expanse.mcp.require-preview=true` requires that preview step for every change set. Every tool carries MCP
 read-only/destructive/idempotent hints. See [MCP and security](docs/architecture/mcp.md).
 
+## Security
+
+Every `/api/v1` call needs a bearer token. The server has two authentication modes:
+
+- **`token` (default)**: `EXPANSE_API_TOKEN` (owner, may edit) and optional `EXPANSE_READ_TOKEN`
+  (read-only). The desktop's local server always uses this mode with a generated token, so
+  working locally needs no setup.
+- **`oauth2` (opt-in)**: set `EXPANSE_SECURITY_MODE=oauth2` and `EXPANSE_OAUTH2_ISSUER_URI`. The
+  server then accepts only JWT access tokens from that issuer carrying the `expanse-server`
+  audience; `EXPANSE_OAUTH2_WRITE_ROLE` makes users without that role read-only. The desktop signs
+  in through the browser (**File > Settings**, remote mode, *Sign-in: OpenID Connect*), and the
+  MCP bridge uses client credentials.
+
+`GET /api/v1/me` (MCP `design.whoami`, desktop server-status tooltip) shows the authenticated
+principal; its ID (the OIDC `sub`, or `token:owner`/`token:reader`) is what upcoming per-project
+authorization will use. A development Keycloak with demo users is one command away:
+
+```powershell
+docker compose -f infrastructure/docker-compose.yml up -d keycloak
+```
+
+Details, every variable and the Keycloak realm: [Security](docs/architecture/security.md).
+
 ## Development
 
 - [Architecture and decisions](docs/architecture/overview.md)
+- [Security: token and OAuth2 modes](docs/architecture/security.md)
 - [Implementation roadmap and acceptance coverage](docs/implementation-roadmap.md)
 - [Project schema 0.6](schemas/project/0.6.schema.json),
   [all-parts fixture](fixtures/projects/all-parts.json), and the

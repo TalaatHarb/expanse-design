@@ -20,9 +20,12 @@ public final class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     public ResponseEntity<ApiError> design(DesignException e) {
         HttpStatus status = switch (e.code()) {
             case "PROJECT_NOT_FOUND", "DEFINITION_NOT_FOUND", "COMPONENT_NOT_FOUND", "NET_NOT_FOUND",
-                 "TRACE_NOT_FOUND", "SAMPLE_NOT_FOUND", "LIVE_SESSION_NOT_FOUND" -> HttpStatus.NOT_FOUND;
+                 "TRACE_NOT_FOUND", "SAMPLE_NOT_FOUND", "LIVE_SESSION_NOT_FOUND", "USER_NOT_FOUND",
+                 "MEMBER_NOT_FOUND", "COMMENT_NOT_FOUND" -> HttpStatus.NOT_FOUND;
             case "REVISION_CONFLICT", "PROJECT_EXISTS", "NOTHING_TO_UNDO", "NOTHING_TO_REDO", "LIVE_SESSION_LIMIT",
-                 "LIVE_STALE" -> HttpStatus.CONFLICT;
+                 "LIVE_STALE", "LAST_OWNER", "AUTHORIZATION_DISABLED", "TOO_MANY_COMMENTS" -> HttpStatus.CONFLICT;
+            case "PROJECT_FORBIDDEN", "COMMENT_FORBIDDEN" -> HttpStatus.FORBIDDEN;
+            case "UNAUTHENTICATED" -> HttpStatus.UNAUTHORIZED;
             default -> HttpStatus.BAD_REQUEST;
         };
         return ResponseEntity.status(status).body(new ApiError(e.code(), e.getMessage(), e.currentRevision()));

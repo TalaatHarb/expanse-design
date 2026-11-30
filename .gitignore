@@ -57,3 +57,7 @@ Thumbs.db
 desktop.ini
 *.swp
 *~
+
+# Local secrets (see infrastructure/.env.example)
+.env
+

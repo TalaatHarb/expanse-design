@@ -54,9 +54,10 @@ class McpContractTest {
                         """);
                 JsonNode discovered = mapper.readTree(reads.submit(reader::readLine).get(10, TimeUnit.SECONDS));
                 JsonNode tools = discovered.path("result").path("tools");
-                assertThat(tools.size()).isEqualTo(28);
+                assertThat(tools.size()).isEqualTo(34);
                 for (JsonNode tool : tools) {
-                    assertThat(tool.path("name").asText()).doesNotContain("place", "apply", "connect", "delete", "create");
+                    assertThat(tool.path("name").asText()).doesNotContain("place", "apply", "connect", "delete", "create",
+                            "share", "comment.add", "comment.update");
                     boolean liveSession = tool.path("name").asText().startsWith("simulation.live_")
                             && !tool.path("name").asText().equals("simulation.live_state");
                     assertThat(tool.path("annotations").path("readOnlyHint").asBoolean()).as(tool.toString())
@@ -233,6 +234,30 @@ class McpContractTest {
         var stopped = call(mapper, tools, "simulation.live_stop", Map.of("sessionId", session.toString()));
         assertThat(stopped.path("data").path("stopped").asBoolean()).isTrue();
         verify(api).stopLive(session);
+    }
+
+    @Test
+    void commentToolsPinCommentsByReferenceAndAreGatedByPolicy() throws Exception {
+        var mapper = JsonMapper.builder().findAndAddModules().build();
+        var api = mock(WorkbenchApi.class);
+        UUID project = UUID.fromString("00000000-0000-0000-0000-000000000005");
+        UUID r1 = UUID.fromString("00000000-0000-0000-0000-0000000000c1");
+        var component = new ComponentView(r1, null, "R1", "basic.resistor", "1", "Resistor", "resistor", 0, 0, 0,
+                Map.of(), List.of(), true, List.of());
+        when(api.project(project)).thenReturn(new Snapshot(project, "Review", 3, List.of(), List.of(component),
+                List.of(), null, List.of()));
+        var created = new CommentView(UUID.randomUUID(), project, null, r1, "token:owner", "owner", "Check the value",
+                java.time.Instant.EPOCH, null, false, null);
+        when(api.addComment(project, new NewComment(r1, null, "Check the value"))).thenReturn(created);
+        var editing = byName(new WorkbenchTools(api, mapper, McpPolicy.editing()).specifications());
+        assertThat(editing).containsKeys("comment.add", "comment.update", "comment.list", "project.list_revisions",
+                "project.get_presence").doesNotContainKey("comment.delete");
+
+        var added = call(mapper, editing, "comment.add", Map.of("projectId", project.toString(), "component", "r1",
+                "body", "Check the value"));
+        assertThat(added.path("data").path("componentId").asText()).isEqualTo(r1.toString());
+        assertThat(call(mapper, editing, "comment.add", Map.of("projectId", project.toString(), "component", "C9",
+                "body", "x")).path("code").asText()).isEqualTo("INVALID_ARGUMENT");
     }
 
     @Test

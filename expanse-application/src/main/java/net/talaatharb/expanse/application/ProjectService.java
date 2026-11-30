@@ -46,9 +46,16 @@ public final class ProjectService {
     private final SpiceExporter spiceExporter = new SpiceExporter();
     private final BoardExports boardExports = new BoardExports();
     private final KiCadImporter kiCadImporter = new KiCadImporter();
+    private final ProjectAccess access;
 
     public ProjectService(ProjectRepository repository, ProjectJson json, ComponentLibrary library,
                           SchematicEditor editor, DesignValidator validator) {
+        this(repository, json, library, editor, validator, ProjectAccess.unrestricted());
+    }
+
+    public ProjectService(ProjectRepository repository, ProjectJson json, ComponentLibrary library,
+                          SchematicEditor editor, DesignValidator validator, ProjectAccess access) {
+        this.access = access;
         this.repository = repository;
         this.json = json;
         this.library = library;
@@ -58,26 +65,29 @@ public final class ProjectService {
 
     public List<Summary> list(int offset, int limit) {
         Design.require(offset >= 0 && limit > 0 && limit <= 100, "Use offset >= 0 and limit between 1 and 100");
-        return repository.list(offset, limit).stream().map(VIEWS::summary).toList();
+        return repository.list(offset, limit, access.listScope().orElse(null)).stream().map(VIEWS::summary).toList();
     }
 
     public Snapshot create(CreateProject request) {
         Project project = Project.create(request.name());
-        repository.insert(project);
+        repository.insert(project, access.newOwner(), change("Created the project"));
         LOG.info("action=project.create project={} revision=0 outcome=success", project.id());
         return snapshot(project);
     }
 
     public Snapshot get(UUID id) {
+        access.require(id, ProjectAccess.Role.VIEWER);
         return snapshot(repository.get(id));
     }
 
     public Snapshot place(UUID id, PlaceComponent request) {
+        access.require(id, ProjectAccess.Role.EDITOR);
         return apply(id, new ChangeSet(request.expectedRevision(), List.of(new PlaceOp(request.definitionId(),
                 request.reference(), request.xMm(), request.yMm(), 0, Map.of(), request.sheetId())))).snapshot();
     }
 
     public Snapshot connect(UUID id, ConnectPins request) {
+        access.require(id, ProjectAccess.Role.EDITOR);
         Design.require(request.pinIds() != null, "Select at least two pins");
         return apply(id, new ChangeSet(request.expectedRevision(), List.of(new ConnectOp(request.name(),
                 request.pinIds().stream().map(UUID::toString).toList())))).snapshot();
@@ -85,6 +95,7 @@ public final class ProjectService {
 
     /** Runs the change set in memory; nothing is persisted. */
     public ChangeResult preview(UUID id, ChangeSet changes) {
+        access.require(id, ProjectAccess.Role.VIEWER);
         Project current = repository.get(id);
         checkRevision(current, changes.expectedRevision());
         var outcome = engine.apply(current, changes.operations());
@@ -95,10 +106,12 @@ public final class ProjectService {
     public ChangeResult apply(UUID id, ChangeSet changes) {
         String action = "project.apply_changes";
         try {
+            access.require(id, ProjectAccess.Role.EDITOR);
             Project current = repository.get(id);
             checkRevision(current, changes.expectedRevision());
             var outcome = engine.apply(current, changes.operations());
-            repository.replace(outcome.project(), current.revision());
+            repository.replace(outcome.project(), current.revision(),
+                    new ProjectRepository.History(current.revision(), null), change(summary(outcome.changes())));
             LOG.info("action={} project={} revision={} operations={} outcome=success", action, id,
                     outcome.project().revision(), changes.operations().stream().map(ChangeEngine::name).toList());
             return result(current, outcome, true);
@@ -110,6 +123,7 @@ public final class ProjectService {
     }
 
     public HistoryView history(UUID id) {
+        access.require(id, ProjectAccess.Role.VIEWER);
         Project current = repository.get(id);
         var history = repository.revision(id, current.revision()).map(ProjectRepository.StoredRevision::history)
                 .orElse(ProjectRepository.History.NONE);
@@ -118,13 +132,24 @@ public final class ProjectService {
         return new HistoryView(id, current.revision(), undo != null, redo != null, undo, redo);
     }
 
+    /** Attributed revisions, newest first (who changed what and when). */
+    public List<RevisionView> revisions(UUID id, int limit) {
+        Design.require(limit > 0 && limit <= 500, "Use a limit between 1 and 500");
+        access.require(id, ProjectAccess.Role.VIEWER);
+        repository.get(id);
+        return repository.activity(id, limit).stream().map(a -> new RevisionView(a.revision(), a.authorId(),
+                a.authorName(), a.summary(), a.at())).toList();
+    }
+
     /** Restores the content before the latest edit as a new revision; redo can bring the edit back. */
     public ChangeResult undo(UUID id, HistoryStep request) {
+        access.require(id, ProjectAccess.Role.EDITOR);
         return step(id, request.expectedRevision(), true);
     }
 
     /** Reapplies the most recently undone edit as a new revision. */
     public ChangeResult redo(UUID id, HistoryStep request) {
+        access.require(id, ProjectAccess.Role.EDITOR);
         return step(id, request.expectedRevision(), false);
     }
 
@@ -159,11 +184,11 @@ public final class ProjectService {
                     restored.extensions());
             var links = undo ? new ProjectRepository.History(target.history().undoTo(), current.revision())
                     : new ProjectRepository.History(current.revision(), target.history().redoTo());
-            repository.replace(next, current.revision(), links);
-            LOG.info("action={} project={} revision={} restored={} outcome=success", action, id, next.revision(),
-                    targetRevision);
             String change = (undo ? "Undid revision " + current.revision() : "Redid revision " + targetRevision)
                     + "; restored the content of revision " + targetRevision;
+            repository.replace(next, current.revision(), links, change(change));
+            LOG.info("action={} project={} revision={} restored={} outcome=success", action, id, next.revision(),
+                    targetRevision);
             return new ChangeResult(id, current.revision(), next.revision(), true, List.of(change), List.of(),
                     diagnostics(next), snapshot(next));
         } catch (DesignException e) {
@@ -174,6 +199,7 @@ public final class ProjectService {
     }
 
     public ValidationReport validate(UUID id) {
+        access.require(id, ProjectAccess.Role.VIEWER);
         Project project = repository.get(id);
         return new ValidationReport(id, project.revision(), diagnostics(project));
     }
@@ -183,6 +209,7 @@ public final class ProjectService {
     }
 
     public SimulationReport simulate(UUID id, SimulationRequest request) {
+        access.require(id, ProjectAccess.Role.VIEWER);
         Project project = repository.get(id);
         double stop = request.stopTimeS() == null ? 0 : request.stopTimeS();
         var events = request.switchEvents() == null ? List.<CircuitSimulator.SwitchEvent>of()
@@ -212,6 +239,7 @@ public final class ProjectService {
     }
 
     public BoardAnalysis analyzeBoard(UUID id) {
+        access.require(id, ProjectAccess.Role.VIEWER);
         Project project = repository.get(id);
         var report = boardAnalyzer.analyze(project);
         return new BoardAnalysis(id, project.revision(), report.pads().stream().map(VIEWS::pad).toList(),
@@ -223,6 +251,7 @@ public final class ProjectService {
     }
 
     public AssemblyView assembly(UUID id) {
+        access.require(id, ProjectAccess.Role.VIEWER);
         Project project = repository.get(id);
         var scene = assemblyBuilder.build(project);
         return new AssemblyView(id, project.revision(), scene.boardWidthMm(), scene.boardHeightMm(),
@@ -231,6 +260,7 @@ public final class ProjectService {
     }
 
     public FabricationView fabrication(UUID id) {
+        access.require(id, ProjectAccess.Role.VIEWER);
         Project project = repository.get(id);
         var files = fabricationExporter.export(project).stream()
                 .map(f -> new FabricationFileView(f.name(), f.mediaType(), f.content())).toList();
@@ -241,6 +271,7 @@ public final class ProjectService {
     }
 
     public ArtworkView artwork(UUID id, ArtworkRequest request) {
+        access.require(id, ProjectAccess.Role.VIEWER);
         Project project = repository.get(id);
         ArtworkRenderer.Options options;
         try {
@@ -261,6 +292,7 @@ public final class ProjectService {
     }
 
     public BoardExportView exportBoard(UUID id, String format) {
+        access.require(id, ProjectAccess.Role.VIEWER);
         Project project = repository.get(id);
         var file = AssemblyMeshExporter.FORMATS.contains(format) ? modelExport(project, format)
                 : boardExports.export(project, format);
@@ -288,11 +320,13 @@ public final class ProjectService {
     public KiCadImportResult importKiCad(UUID id, KiCadImport request) {
         String action = "pcb.import_kicad";
         try {
+            access.require(id, ProjectAccess.Role.EDITOR);
             Project current = repository.get(id);
             checkRevision(current, request.expectedRevision());
             var imported = kiCadImporter.apply(current, request.content());
             Project next = imported.project().committed(current.revision());
-            repository.replace(next, current.revision());
+            repository.replace(next, current.revision(), new ProjectRepository.History(current.revision(), null),
+                    change("Imported a KiCad board layout"));
             LOG.info("action={} project={} revision={} placements={} traces={} warnings={} outcome=success", action,
                     id, next.revision(), imported.placements(), imported.traces(), imported.warnings().size());
             String change = "Imported KiCad board: " + imported.placements() + " placements, " + imported.traces()
@@ -310,6 +344,7 @@ public final class ProjectService {
     }
 
     public SpiceView exportSpice(UUID id) {
+        access.require(id, ProjectAccess.Role.VIEWER);
         Project project = repository.get(id);
         var export = spiceExporter.export(project);
         return new SpiceView(id, project.revision(), export.netlist(), export.warnings());
@@ -326,7 +361,7 @@ public final class ProjectService {
             project = engine.apply(project, operations.subList(from, Math.min(operations.size(), from + 500)))
                     .project();
         }
-        repository.insert(project);
+        repository.insert(project, access.newOwner(), change("Imported a SPICE netlist"));
         LOG.info("action=project.import_spice project={} components={} outcome=success", project.id(),
                 project.components().size());
         return new SpiceImportResult(snapshot(project), plan.warnings());
@@ -339,13 +374,17 @@ public final class ProjectService {
     /** Builds a new project from a built-in sample. */
     public Snapshot createFromSample(String sampleId) {
         Project project = buildSample(SampleProjects.get(sampleId));
-        repository.insert(project);
+        repository.insert(project, access.newOwner(), change("Created from sample " + sampleId));
         LOG.info("action=project.create_from_sample sample={} project={} outcome=success", sampleId, project.id());
         return snapshot(project);
     }
 
     /** Adds every sample as a project when the store is empty (first start of a local server). */
     public int seedSamples() {
+        if (access.enabled()) {
+            LOG.info("action=project.seed_samples outcome=skipped reason=per-project-authorization");
+            return 0;
+        }
         if (!repository.list(0, 1).isEmpty()) {
             return 0;
         }
@@ -369,12 +408,13 @@ public final class ProjectService {
     }
 
     public Document exportProject(UUID id) {
+        access.require(id, ProjectAccess.Role.VIEWER);
         return new Document(json.write(repository.get(id)));
     }
 
     public Snapshot importProject(Document document) {
         Project project = json.read(document.json());
-        repository.insert(project);
+        repository.insert(project, access.newOwner(), change("Imported the project document"));
         LOG.info("action=project.import project={} revision={} outcome=success", project.id(), project.revision());
         return snapshot(project);
     }
@@ -390,13 +430,14 @@ public final class ProjectService {
         Instant now = Instant.now();
         copy = new Project(copy.schemaVersion(), copy.id(), copy.name(), 0, now, now, copy.sheets(),
                 copy.components(), copy.nets(), copy.board(), copy.parts(), copy.extensions());
-        repository.insert(copy);
+        repository.insert(copy, access.newOwner(), change("Imported a copy of " + source.name()));
         LOG.info("action=project.import_copy source={} project={} outcome=success", source.id(), copy.id());
         return snapshot(copy);
     }
 
     /** Replaces the stored document (for example when reopening a saved file) as the next revision. */
     public Snapshot replaceDocument(UUID id, ReplaceDocument request) {
+        access.require(id, ProjectAccess.Role.EDITOR);
         Project current = repository.get(id);
         checkRevision(current, request.expectedRevision());
         Project incoming = json.read(request.json());
@@ -408,12 +449,14 @@ public final class ProjectService {
                 Instant.now().isBefore(incoming.createdAt()) ? incoming.createdAt() : Instant.now(),
                 incoming.sheets(), incoming.components(), incoming.nets(), incoming.board(), incoming.parts(),
                 incoming.extensions());
-        repository.replace(next, current.revision());
+        repository.replace(next, current.revision(), new ProjectRepository.History(current.revision(), null),
+                change("Replaced the document (opened from a file)"));
         LOG.info("action=project.replace_document project={} revision={} outcome=success", id, next.revision());
         return snapshot(next);
     }
 
     public void delete(UUID id, long expectedRevision) {
+        access.require(id, ProjectAccess.Role.OWNER);
         repository.delete(id, expectedRevision);
         LOG.info("action=project.delete project={} revision={} outcome=success", id, expectedRevision);
     }
@@ -457,6 +500,18 @@ public final class ProjectService {
                 new Capability("assembly3d", true, "Parametric bodies derived from the board; collision checks"),
                 new Capability("mcp.read", true, "Separate stdio MCP bridge using the same authenticated API"),
                 new Capability("mcp.mutate", true, "Preview/apply change sets; mutations configurable per bridge"));
+    }
+
+    private ProjectRepository.Change change(String summary) {
+        return access.caller().map(c -> new ProjectRepository.Change(c.id(), c.name(), summary)).orElse(null);
+    }
+
+    static String summary(List<String> changes) {
+        if (changes.isEmpty()) {
+            return "No changes";
+        }
+        String text = String.join("; ", changes.subList(0, Math.min(3, changes.size())));
+        return changes.size() > 3 ? text + " (+" + (changes.size() - 3) + " more)" : text;
     }
 
     private ChangeResult result(Project base, ChangeEngine.Outcome outcome, boolean applied) {

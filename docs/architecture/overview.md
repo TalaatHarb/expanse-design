@@ -24,10 +24,10 @@ Java 21 is the minimum portable LTS target; development on Java 25 is supported.
 | expanse-persistence | JDBC adapter and Flyway migrations | Application |
 | expanse-api | Shared annotated HTTP interfaces | DTO |
 | expanse-api-web | Controllers and structured HTTP errors | API, application |
-| expanse-connector | OpenFeign client, credentials, timeouts, errors | API |
-| expanse-server | Spring Boot composition, HTTP security, DB configuration | Web adapter, persistence |
+| expanse-connector | OpenFeign client, credentials (static token, OAuth2 client credentials, OIDC browser login with PKCE), timeouts, errors | API |
+| expanse-server | Spring Boot composition, HTTP security (token or OAuth2 resource server), DB configuration | Web adapter, persistence |
 | expanse-desktop | JavaFX shell: schematic (with live simulation), simulation, PCB and 3D views; part editor, settings, health indicator; project session and file save/open; image/artwork/model export; STL/OBJ import | Connector |
-| expanse-mcp | Official Java SDK stdio server with 52 policy-gated read, live, edit and destructive tools | Connector |
+| expanse-mcp | Official Java SDK stdio server with 63 policy-gated read, live, edit and destructive tools | Connector |
 
 The desktop and MCP bridge have **no dependency on server implementation,
 domain entities, application services, or database drivers**. Maven Enforcer
@@ -53,7 +53,10 @@ over the original plan's illustrative in-process desktop composition.
 Consequences: local mode has a small HTTP/process startup cost but actually
 proves remote parity and avoids shipping server classes in the desktop. One
 owner token authenticates a trusted user; a separate reader token can constrain
-AI inspection. Multi-user authorization is not yet a product capability.
+AI inspection. For shared servers an opt-in OAuth2 mode authenticates individual
+users against an OIDC provider; both modes expose the same transport-neutral
+`CurrentCaller` principal ([security.md](security.md)). Multi-user (per-project)
+authorization is not yet a product capability.
 
 ## ADR-002: canonical JSON inside a relational repository
 

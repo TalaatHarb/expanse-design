@@ -17,10 +17,28 @@ spring:
       fail-on-null-for-primitives: true
   flyway:
     enabled: true
-# The built-in sample projects are added when the project store is empty (first start).
+# The built-in sample projects are added when the project store is empty (first start, token mode only: in OAuth2
+# mode projects belong to their members, and users create samples from the Samples menu instead).
 expanse:
   samples:
     seed: ${EXPANSE_SAMPLES_SEED:true}
+  # token (default): static EXPANSE_API_TOKEN / EXPANSE_READ_TOKEN bearer tokens, ideal for the local server and
+  # MCP. oauth2: OIDC/OAuth2 JWT access tokens from an identity provider such as Keycloak; static tokens are
+  # then rejected. See docs/architecture/security.md.
+  security:
+    mode: ${EXPANSE_SECURITY_MODE:token}
+    oauth2:
+      issuer-uri: ${EXPANSE_OAUTH2_ISSUER_URI:}
+      # Optional: where the server fetches signing keys when the issuer URL is not reachable from it (containers).
+      jwk-set-uri: ${EXPANSE_OAUTH2_JWK_SET_URI:}
+      audience: ${EXPANSE_OAUTH2_AUDIENCE:expanse-server}
+      principal-claim: ${EXPANSE_OAUTH2_PRINCIPAL_CLAIM:sub}
+      roles-claim: ${EXPANSE_OAUTH2_ROLES_CLAIM:realm_access.roles}
+      # Blank: every authenticated user may edit. Set: users without this role are read-only.
+      write-role: ${EXPANSE_OAUTH2_WRITE_ROLE:}
+      # Optional: holders of this role see and manage every project (projects are otherwise private to members).
+      admin-role: ${EXPANSE_OAUTH2_ADMIN_ROLE:}
+      require-https: ${EXPANSE_OAUTH2_REQUIRE_HTTPS:true}
 # Anonymous liveness for clients and orchestrators: status only, never component details.
 management:
   endpoints:

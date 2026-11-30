@@ -1,0 +1,60 @@
+# Development identity provider for Expanse Design's OAuth2 mode (see docs/architecture/security.md).
+#
+#   docker compose -f infrastructure/docker-compose.yml up -d keycloak
+#
+# Keycloak admin console: http://localhost:8081 (admin/admin). Realm "expanse" is imported on first start with:
+#   - expanse-desktop: public client, Authorization Code + PKCE (S256), loopback redirects on any port
+#   - expanse-mcp:     confidential service account for the MCP bridge (client credentials)
+#   - users demo/demo (role expanse-editor, may edit), viewer/viewer (read-only) and
+#     support/support (expanse-admin: sees every project)
+# Projects are private to their members in OAuth2 mode; share them via Design > Share project...
+# Every token carries the audience "expanse-server" that the server checks.
+#
+# Then run the server on the host in OAuth2 mode:
+#   EXPANSE_SECURITY_MODE=oauth2 EXPANSE_OAUTH2_ISSUER_URI=http://localhost:8081/realms/expanse \
+#   EXPANSE_OAUTH2_WRITE_ROLE=expanse-editor EXPANSE_OAUTH2_ADMIN_ROLE=expanse-admin java -jar expanse-server/target/expanse-server-<version>.jar
+# or in a container with the "server" profile (build the image first, see expanse-server/Dockerfile):
+#   docker compose -f infrastructure/docker-compose.yml --profile server up -d
+#
+# Development only: plain HTTP, default admin password, well-known demo credentials and client secret.
+name: expanse-design
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HTTP_PORT: "8081"
+      # Fixed public hostname so the issuer ("iss") is http://localhost:8081/realms/expanse for every client,
+      # while containers may still reach Keycloak by its service name for signing keys.
+      KC_HOSTNAME: http://localhost:8081
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "8081:8081"
+    volumes:
+      - ./keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+
+  expanse-server:
+    profiles: ["server"]
+    image: ${EXPANSE_SERVER_IMAGE:-expanse-server:dev}
+    depends_on:
+      - keycloak
+    environment:
+      EXPANSE_SECURITY_MODE: oauth2
+      EXPANSE_OAUTH2_ISSUER_URI: http://localhost:8081/realms/expanse
+      # The issuer's host is the developer's machine; fetch keys over the compose network instead.
+      EXPANSE_OAUTH2_JWK_SET_URI: http://keycloak:8081/realms/expanse/protocol/openid-connect/certs
+      EXPANSE_OAUTH2_REQUIRE_HTTPS: "false"
+      EXPANSE_OAUTH2_AUDIENCE: expanse-server
+      EXPANSE_OAUTH2_WRITE_ROLE: expanse-editor
+      EXPANSE_OAUTH2_ADMIN_ROLE: expanse-admin
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - expanse-data:/data
+
+volumes:
+  expanse-data:
